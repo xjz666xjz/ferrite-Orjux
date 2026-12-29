@@ -1,0 +1,1220 @@
+//! DSP: audio from ADC1 (PA2, the BK4829s' EARO) through the 4:1 step into the one decoder slot, and AFSK out
+//! of DAC1 (APRS-1, APRS-14; roadmap 2f, 5b, 5c). Runs on its own interrupt executor, above the Radio task's (decision 357).
+//!
+//! - **Receive:** while a decoder runs, the capture runs ([`hal::audio`]); each 8 ms half goes through
+//!   [`Decim`] to the slot. An AFSK frame with a good CRC goes to the UI task's APRS task through [`APRS_RX`], a
+//!   page to the UI task through [`PAGES`].
+//! - **One slot, two wanting it (DEC-18):** the APRS task asks for AFSK, the UI task for the pager decoder; APRS
+//!   comes first (APRS mode gives it slot C), the pagers get the slot whenever APRS doesn't want it. Background
+//!   jobs on watched slots (roadmap 6f) will share it more finely.
+//! - **Transmit:** the UI task keys slot C, then hands a frame to [`AFSK_TX`]; it is played from TX delay's
+//!   flags to the end (the flags cover the key-up), PC12 high meanwhile, and [`AFSK_DONE`] says it's out so the
+//!   UI task unkeys. Receiving pauses while it plays.
+//! - **Transmit test (TERM-33, TERM-34, the tx-bench build; TERM-38):** the Radio task, after a PTT key-up with `txtest` armed,
+//!   signals [`TXTEST`] with the generator to play (a test signal at the arming's level, made a sample at a time:
+//!   [`ferrite_core::txtest::Gen`]); a new generator while one plays takes over at the next half (the suite's
+//!   steps, DAC1 running throughout); None at the release stops it. Receiving pauses while it plays, as for AFSK.
+
+use crate::chan::DSP;
+use crate::hal::{adc, audio, clock};
+use core::cell::UnsafeCell;
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering::{Acquire, Relaxed, Release}};
+use embassy_futures::select::{select, select4, Either, Either4};
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex as M;
+use embassy_sync::channel::Channel;
+use embassy_sync::signal::Signal;
+use ferrite_app::aprs_live::FRAME_MAX;
+use ferrite_core::audio::{afsk_tx_at, burst_bits, to_dac, uafsk, Decim, TxBits, BLOCK_DAC, BLOCK_IN, BLOCK_OUT, BURST_MAX};
+use ferrite_core::decoders::{Claim, DecoderPool, Found, Page};
+use ferrite_core::msg::{DecoderKind, DspCmd, Ft8DspCfg};
+/// An AX.25 frame without its FCS, as the demodulator gives it and the modulator takes it.
+#[derive(Clone, Copy)]
+pub struct Frame {
+    pub len: u16,
+    /// Transmit: the flags ahead of it, in 10 ms (KISS's TX delay; 30 = 300 ms, KISS-2's default).
+    pub txdelay_10ms: u8,
+    /// Transmit: FX.25 check bytes (16, 32, 64), or 0 for plain AX.25 (APRS-45).
+    pub fx25: u8,
+    /// Transmit: the AFSK level (APRS-49: 0 Low, 1 Mid, 2 High).
+    pub level: u8,
+    pub b: [u8; FRAME_MAX],
+}
+
+impl Frame {
+    pub fn bytes(&self) -> &[u8] {
+        &self.b[..self.len as usize]
+    }
+}
+
+/// KISS-14 (decision 516): what one key-up sends: one frame (ours, or a KISS client's), or a KISS client's frames
+/// back to back, each after its 2-byte length (`ferrite_core::audio::burst_push`), [`BURST_MAX`] bytes at most.
+#[derive(Clone, Copy)]
+pub struct Burst {
+    pub len: u16,
+    /// The flags ahead of it, in 10 ms (the TX delay: KISS's, or 0 5 9 3's).
+    pub txdelay_10ms: u8,
+    /// FX.25 check bytes (16, 32, 64) for a frame alone, or 0 for plain AX.25 (APRS-45).
+    pub fx25: u8,
+    /// The AFSK level (APRS-49: 0 Low, 1 Mid, 2 High).
+    pub level: u8,
+    pub b: [u8; BURST_MAX],
+}
+
+/// What the decoder heard, for the APRS task: a frame, or an FX.25 block for it to correct (APRS-44: 0.27 to 1.03
+/// M instructions, 3 to 13 ms at 120 MHz, too long for this task's 8 ms halves).
+pub enum Heard {
+    Frame(Frame),
+    Fx25(uafsk::Fx25Block),
+    /// APRS-56: a packet heard but not decoded (bad FCS on every slicer) and the audio's peak (0-32767) then, for
+    /// the decode log.
+    Miss(uafsk::Miss, u16),
+}
+
+/// Frames heard, to the UI task's APRS task: two deep (a second waits while the first is read; 672 B).
+pub static APRS_RX: Channel<M, Heard, 2> = Channel::new();
+/// A frame to send on the transmission the UI task just keyed, and its "sent" (true) or "not sent" (false).
+pub static AFSK_TX: Signal<M, Burst> = Signal::new();
+pub static AFSK_DONE: Signal<M, bool> = Signal::new();
+/// TERM-33, TERM-34: the transmit test's generator to play now (Some, from the key-up; another Some takes over
+/// seamlessly) or to stop (None, at the release), and the equaliser its samples go through (TERM-33.16).
+#[cfg(all(feature = "tx", feature = "bench"))]
+pub static TXTEST: Signal<M, Option<(ferrite_core::txtest::Gen, ferrite_core::txeq::Eq)>> = Signal::new();
+/// One capture half, ms (the blocks [`audio::ADC_HALF`] marks: 8 ms, decision 358).
+const HALF_MS: u32 = BLOCK_IN as u32 * 1_000 / ferrite_core::audio::ADC_HZ;
+/// SSTV-2: events naming received rows in [`SLOT`]'s four-row ring (`ferrite_core::sstv::Event`).
+pub static SSTV_EV: Channel<M, ferrite_core::sstv::Event, 8> = Channel::new();
+/// SSTV-5: a picture to send on the transmission the UI task just keyed; stop it (SSTV-5.4); its end (true: all of
+/// it); and the frame being sent.
+pub static SSTV_TX: Signal<M, ferrite_core::pocsagtx::Job> = Signal::new();
+pub static SSTV_STOP: AtomicBool = AtomicBool::new(false);
+pub static SSTV_DONE: Signal<M, bool> = Signal::new();
+/// MDC 的 PTT-ID 播完（与 SSTV 分开，免得两个编排器抢同一个结束标志）。
+pub static MDC_DONE: Signal<M, bool> = Signal::new();
+/// 自定义尾音播完（0.9.16-beta20，DSP 任务按半块从 SPI 尾音槽读并播）。
+pub static TAIL_DONE: Signal<M, bool> = Signal::new();
+/// MDC 模式不是「关」：DSP 保持采集，软件解调器全程听着对方的 PTT-ID（beta18）。
+pub static MDC_ON: AtomicBool = AtomicBool::new(false);
+/// MDC1200 的软件解调器。只有 DSP 任务碰它（采集回来的判别器音频一个块一个块喂进去）。
+static MDC_RX: embassy_sync::blocking_mutex::Mutex<M, core::cell::Cell<Option<ferrite_core::mdcrx::Rx>>> =
+    embassy_sync::blocking_mutex::Mutex::new(core::cell::Cell::new(None));
+pub static SSTV_FRAME: AtomicU32 = AtomicU32::new(0);
+/// ACARS-11: a frame's bytes after SOH (up to its CRC) and how many.
+#[derive(Clone, Copy)]
+pub struct AcarsFrame {
+    pub len: u8,
+    pub b: [u8; ferrite_core::acarsrx::FRAME_MAX],
+}
+
+/// ACARS-11: frames heard, to the UI task: two deep (476 B; bursts come a few seconds apart at the most).
+pub static ACARS_RX: Channel<M, AcarsFrame, 2> = Channel::new();
+/// Who owns [`SLOT`]'s FT8 waterfall: 0 DSP task, 1 UI task decoding, 2 decode finished (DSP resets to 0).
+pub const DSP_OWNS: u8 = 0;
+pub const THREAD_OWNS: u8 = 1;
+pub const DONE_RESET: u8 = 2;
+pub static FT8_WF_STATE: AtomicU8 = AtomicU8::new(DSP_OWNS);
+/// Set near the end of a Wide 15 s period so a partial slot (>= [`FT8_PARTIAL_HOPS`] hops) still decodes.
+pub static FT8_WF_TRIGGER: AtomicBool = AtomicBool::new(false);
+const FT8_PARTIAL_HOPS: u16 = 100;
+
+struct SlotCell(UnsafeCell<DecoderPool>);
+// SAFETY: accessed only through `slot_if_owned` on the DSP task when `FT8_WF_STATE != THREAD_OWNS`,
+// and through `ft8_waterfall_slot` on the UI task while `FT8_WF_STATE == THREAD_OWNS`.
+unsafe impl Sync for SlotCell {}
+static SLOT: SlotCell = SlotCell(UnsafeCell::new(DecoderPool::new()));
+
+/// Borrows [`SLOT`] when the DSP task owns it; finishes `DONE_RESET` first, or returns `None` while the UI task decodes.
+fn slot_if_owned() -> Option<&'static mut DecoderPool> {
+    match FT8_WF_STATE.load(Acquire) {
+        THREAD_OWNS => None,
+        DONE_RESET => {
+            // SAFETY: the UI task stored `DONE_RESET` with Release after dropping its waterfall borrow.
+            let slot = unsafe { &mut *SLOT.0.get() };
+            if let Some((wf, handed)) = slot.ft8_waterfall_mut() {
+                wf.reset_in_place();
+                *handed = false;
+            }
+            FT8_WF_STATE.store(DSP_OWNS, Release);
+            Some(slot)
+        }
+        _ => {
+            // SAFETY: `DSP_OWNS`: the UI task does not borrow `SLOT`.
+            Some(unsafe { &mut *SLOT.0.get() })
+        }
+    }
+}
+
+/// The live waterfall while the UI task owns [`SLOT`] (`FT8_WF_STATE == THREAD_OWNS`).
+pub fn ft8_waterfall_slot() -> Option<(&'static mut ferrite_core::ft8rx::WaterfallReceiver, &'static mut bool)> {
+    // SAFETY: called only by the UI task while `FT8_WF_STATE == THREAD_OWNS`, when `slot_if_owned` returns `None`.
+    unsafe { &mut *SLOT.0.get() }.ft8_waterfall_mut()
+}
+
+/// Reads SSTV row `i & 3` out of [`SLOT`]'s shared non-FT8 arm.
+pub fn sstv_row_read(i: u8) -> [u16; ferrite_core::sstv::WIDTH] {
+    critical_section::with(|_| unsafe { DecoderPool::read_sstv_row(SLOT.0.get(), i) })
+}
+
+/// Pages heard, to the UI task (DEC-7): two deep, 144 B.
+pub static PAGES: Channel<M, Page, 2> = Channel::new();
+/// DEC-25: CW decoder characters, to the Radio task.
+pub static CW_RX: Channel<M, u8, 16> = Channel::new();
+/// MDC1200 PTT-IDs heard, to the UI task (MDC-3): two deep, a packet each.
+pub static MDC: Channel<M, ferrite_core::mdc::Packet, 2> = Channel::new();
+/// LINK-13.4: blocks made; dropped (the queue below full: the cable's ring had no room for 128 ms); and the times
+/// a block waited (the ring full, or a thread-mode writer mid-frame). The readback's `audio` line.
+pub static AUDIO_MADE: AtomicU32 = AtomicU32::new(0);
+pub static AUDIO_DROPS: AtomicU32 = AtomicU32::new(0);
+pub static AUDIO_WAITS: AtomicU32 = AtomicU32::new(0);
+/// TERM-32.1 (decision 294): raw PA2 counts at a rail since power-on, the loudest sample of the last second (after
+/// the DC is taken off, full scale 32767), and the stream's gain (Q8, LINK-13.8). The readback's `audio` line.
+pub static AUDIO_CLIPS: AtomicU32 = AtomicU32::new(0);
+pub static AUDIO_PEAK: AtomicU32 = AtomicU32::new(0);
+pub static AUDIO_GAIN: AtomicU32 = AtomicU32::new(ferrite_core::rxlevel::UNITY as u32);
+/// PWR-26.4: how often (in capture halves: 10 s) a capture running at 24 MHz asks again for the build's speed.
+const RECHECK_HALVES: u32 = 10_000 / HALF_MS;
+/// The peak's window, in capture halves: one second.
+const PEAK_HALVES: u32 = 1_000 / HALF_MS;
+/// The miss log's level buckets (`lvl`), in capture halves: 64 ms each.
+const LVL_HALVES: u32 = 64 / HALF_MS;
+/// Decision 290: blocks waiting for room in `TERM_OUT`, at most this many (128 ms of 16 ms blocks, decision 330),
+/// each with what it was heard from.
+const AUDIO_QUEUE: usize = 8;
+/// A keep-alive this many blocks apart while nothing is heard (about 1 s, LINK-13.4).
+const KEEPALIVE_BLOCKS: u8 = (ferrite_core::rxaudio::RATE_HZ as usize / ferrite_core::rxaudio::BLOCK) as u8;
+
+/// Decision 290: the DSP task's own sender of receive audio. Blocks are framed and put straight into the cable's
+/// output ring (its transmit interrupt sends them), never waiting for the UI task, whose redraws took longer than
+/// the old six-block hand-off held. A block waits here only while the ring is full or a thread-mode writer is
+/// mid-frame ([`crate::chan::TERM_OUT_LOCK`]).
+struct AudioOut {
+    q: [(ferrite_core::rxaudio::Block, u16); AUDIO_QUEUE],
+    head: u8,
+    n: u8,
+    seq: u16,
+    quiet: u8,
+}
+
+impl AudioOut {
+    fn new() -> Self {
+        AudioOut { q: [([0; ferrite_core::rxaudio::BLOCK], 0); AUDIO_QUEUE], head: 0, n: 0, seq: 0, quiet: 0 }
+    }
+
+    /// One whole frame into `TERM_OUT`, or nothing (`false`).
+    fn put(&mut self, src: u16, blk: Option<&ferrite_core::rxaudio::Block>) -> bool {
+        let (slot, flags) = ferrite_core::rxaudio::unpack_source(src);
+        let mut w = [0u8; ferrite_core::link::MAX_WIRE];
+        let Some(k) = ferrite_core::rxaudio::frame(self.seq, slot, flags, blk, &mut w) else { return false };
+        if !to_cable(&w[..k]) {
+            return false;
+        }
+        self.seq = self.seq.wrapping_add(1);
+        true
+    }
+
+    /// A block made: queued if something is heard (the oldest dropped when full), a keep-alive about once a second
+    /// otherwise; then as many queued as fit go out.
+    fn block(&mut self, b: &ferrite_core::rxaudio::Block) {
+        let src = crate::chan::AUDIO_SRC.load(Relaxed);
+        if ferrite_core::rxaudio::unpack_source(src).1 & ferrite_core::rxaudio::SQ_OPEN != 0 {
+            if self.n as usize == AUDIO_QUEUE {
+                AUDIO_DROPS.fetch_add(1, Relaxed); // the oldest goes: the PC hears a gap
+                self.head = (self.head + 1) % AUDIO_QUEUE as u8;
+                self.n -= 1;
+            }
+            self.q[(self.head + self.n) as usize % AUDIO_QUEUE] = (*b, src);
+            self.n += 1;
+            self.quiet = 0;
+        } else {
+            self.quiet = self.quiet.saturating_add(1);
+            if self.quiet >= KEEPALIVE_BLOCKS && self.n == 0 && self.put(src, None) {
+                self.quiet = 0;
+            }
+        }
+        self.drain(true);
+    }
+
+    /// As many queued as fit go out. `fresh`: a block was just made (a block still left then counts as waiting);
+    /// else the capture half's retry (decision 331), which keeps the ring topped up between blocks.
+    fn drain(&mut self, fresh: bool) {
+        while self.n > 0 {
+            let (b, src) = self.q[self.head as usize];
+            if !self.put(src, Some(&b)) {
+                if fresh {
+                    AUDIO_WAITS.fetch_add(1, Relaxed);
+                }
+                return;
+            }
+            self.head = (self.head + 1) % AUDIO_QUEUE as u8;
+            self.n -= 1;
+        }
+    }
+}
+/// A whole link frame into the cable's send ring (decision 290), or nothing (`false`): not while the bring-up log has
+/// the cable, a thread-mode writer is mid-frame, or the ring lacks room. Decision 331: room for the frame and one
+/// more of the session's ([`ferrite_core::link::MAX_WIRE`]) stays free, so a session that found room for its answer
+/// before working it out still finds it after, whatever audio went in meanwhile.
+fn to_cable(w: &[u8]) -> bool {
+    use crate::chan::{TERM_OUT, TERM_OUT_LOCK};
+    if crate::bringup::ON.load(Relaxed)
+        || TERM_OUT_LOCK.load(core::sync::atomic::Ordering::SeqCst)
+        || (TERM_OUT.room() as usize) < w.len() + ferrite_core::link::MAX_WIRE
+    {
+        return false;
+    }
+    for &b in w {
+        TERM_OUT.put(b);
+    }
+    crate::hal::uart::tx_ring(crate::report::UART_CPS, &TERM_OUT);
+    true
+}
+
+/// LINK-13.9 (decision 307): blocks of the bench's raw stream waiting for room in `TERM_OUT`, at most this many
+/// (38 ms at 12 kHz, 28 ms at 16 kHz; the ring itself holds four more).
+#[cfg(feature = "bench")]
+const RAW_QUEUE: usize = 3;
+
+/// LINK-13.9: the bench's raw receive audio, framed and sent by this task as the listening stream is: every block,
+/// whatever the squelch; the oldest dropped when the queue is full (the PC sees the gap in the sample index).
+#[cfg(feature = "bench")]
+struct RawOut {
+    pack: ferrite_core::rawaudio::Packer,
+    q: [(ferrite_core::rawaudio::Block, u16); RAW_QUEUE],
+    head: u8,
+    n: u8,
+    seq: u16,
+}
+
+#[cfg(feature = "bench")]
+impl RawOut {
+    fn new(mode: u8) -> Self {
+        let p = ferrite_core::rawaudio::Packer::new(mode);
+        let blank = ferrite_core::rawaudio::Block { first: 0, clipped: false, bytes: [0; ferrite_core::rawaudio::BLOCK_BYTES] };
+        RawOut { pack: p, q: [(blank, 0); RAW_QUEUE], head: 0, n: 0, seq: 0 }
+    }
+
+    /// A chunk of decoder samples in; the blocks made queued, and as many as fit sent.
+    fn chunk(&mut self, x: &[i16]) {
+        let (q, head, n) = (&mut self.q, &mut self.head, &mut self.n);
+        for &s in x {
+            self.pack.push(s, |b| {
+                AUDIO_MADE.fetch_add(1, Relaxed);
+                if *n as usize == RAW_QUEUE {
+                    AUDIO_DROPS.fetch_add(1, Relaxed);
+                    *head = (*head + 1) % RAW_QUEUE as u8;
+                    *n -= 1;
+                }
+                q[(*head + *n) as usize % RAW_QUEUE] = (*b, crate::chan::AUDIO_SRC.load(Relaxed));
+                *n += 1;
+            });
+        }
+        while self.n > 0 {
+            let (b, src) = &self.q[self.head as usize];
+            let (slot, flags) = ferrite_core::rxaudio::unpack_source(*src);
+            let mut w = [0u8; ferrite_core::link::MAX_WIRE];
+            let Some(k) = ferrite_core::rawaudio::frame(self.seq, slot, flags, b, &mut w) else { return };
+            if !to_cable(&w[..k]) {
+                AUDIO_WAITS.fetch_add(1, Relaxed);
+                return;
+            }
+            self.seq = self.seq.wrapping_add(1);
+            self.head = (self.head + 1) % RAW_QUEUE as u8;
+            self.n -= 1;
+        }
+    }
+}
+
+/// LINK-13.4, LINK-13.9: the stream to the PC. One place in the task's future for any: the raw stream's coder and
+/// queue sit where the listening stream's do. Boxing a variant isn't an option here: the room is the task's static
+/// future, held whichever runs.
+#[allow(clippy::large_enum_variant)]
+enum Stream {
+    Off,
+    Listen { pack: ferrite_core::rxaudio::Packer, sender: AudioOut, agc: ferrite_core::rxlevel::Agc },
+    #[cfg(feature = "bench")]
+    Raw(RawOut),
+}
+
+impl Stream {
+    /// Changed in place, in a frame of its own (ferrite#73, as `Decoder::set`): built by value in the task's poll,
+    /// the stream's queue (about 1.6 KB) sat in that frame on every block of audio.
+    #[inline(never)]
+    fn set(&mut self, mode: u8) {
+        *self = Stream::Off;
+        *self = Stream::new(mode);
+    }
+
+    fn new(mode: u8) -> Self {
+        match mode {
+            0 => Stream::Off,
+            #[cfg(feature = "bench")]
+            m if ferrite_core::rawaudio::rate(m).is_some() => Stream::Raw(RawOut::new(m)),
+            _ => Stream::Listen { pack: ferrite_core::rxaudio::Packer::new(), sender: AudioOut::new(), agc: ferrite_core::rxlevel::Agc::new() },
+        }
+    }
+}
+
+/// TERM-44 (decision 315): the receive level meter's last report, for the Radio task's answer.
+#[cfg(feature = "bench")]
+static METER: embassy_sync::blocking_mutex::Mutex<M, core::cell::Cell<ferrite_core::rxmeter::Report>> =
+    embassy_sync::blocking_mutex::Mutex::new(core::cell::Cell::new(ferrite_core::rxmeter::Report::OFF));
+
+/// TERM-44: `meter on` zeroes the report, `meter off` keeps its bins.
+#[cfg(feature = "bench")]
+pub fn meter_reset(on: bool) {
+    METER.lock(|m| {
+        let r = m.get();
+        m.set(if on { ferrite_core::rxmeter::FRESH.report } else { ferrite_core::rxmeter::Report { on: false, ..r } });
+    });
+}
+
+/// TERM-44: the meter's last report.
+#[cfg(feature = "bench")]
+pub fn meter_report() -> ferrite_core::rxmeter::Report {
+    METER.lock(|m| m.get())
+}
+
+/// Decision 316: the decimator for the listening mode: the data path (flat to 8 kHz) under the bench's raw stream
+/// (LINK-13.9), the decoders' own otherwise. The decoders take the same samples.
+fn decim(listen: u8) -> Decim {
+    #[cfg(feature = "bench")]
+    if ferrite_core::rawaudio::rate(listen).is_some() {
+        return Decim::wide();
+    }
+    let _ = listen;
+    Decim::new()
+}
+
+/// Frames decoded and dropped (the UI hadn't taken the last two). APRS-56: with the frames that failed their FCS
+/// (an AX.25 address field: packets missed; none: noise between chance flags) and the FX.25 blocks the APRS task
+/// couldn't correct, counted since power-on for the readback's `decode` line.
+pub static FRAMES: AtomicU32 = AtomicU32::new(0);
+pub static DROPPED: AtomicU32 = AtomicU32::new(0);
+pub static MISSED: AtomicU32 = AtomicU32::new(0);
+pub static NOISE: AtomicU32 = AtomicU32::new(0);
+pub static FX25_FAILED: AtomicU32 = AtomicU32::new(0);
+/// PWR-26.9.1: the last and the longest time from the APRS slot's squelch opening to the capture running, ms.
+pub static CAPTURE_MS: AtomicU32 = AtomicU32::new(0);
+pub static CAPTURE_MAX_MS: AtomicU32 = AtomicU32::new(0);
+/// APRS-56.4: the receive path's later stages, counted since power-on: the AFSK capture starting on the APRS
+/// squelch, and the demodulator hearing 1200-baud data (each start of its carrier detect). With the squelch's
+/// opens (SQL-19.4), a packet lost shows where: no open, no capture, nothing heard, or heard but not framed.
+pub static CAPTURES: AtomicU32 = AtomicU32::new(0);
+/// APRS-56.7 (ferrite#566): captures found dead (running, but no half for [`CAPTURE_DEAD_MS`]) and started again.
+/// A shared register written back stale (ADC1's CTRL2, the APB clock enables) left the capture running with no
+/// samples, and APRS deaf until a restart; `hal::modify_shared` closes that, and this catches whatever else does it.
+pub static CAPTURE_RESTARTS: AtomicU32 = AtomicU32::new(0);
+/// A capture announces a half every 8 ms; none for this long and it's dead.
+pub const CAPTURE_DEAD_MS: u64 = 100;
+pub static HEARD: AtomicU32 = AtomicU32::new(0);
+/// APRS-56.4: the longest a capture half waited for the DSP task after its interrupt, and the longest the task
+/// spent on one, us since power-on: a half is 8 ms, so their sum over that loses audio (`late`).
+#[cfg(feature = "bench")]
+pub static WAKE_MAX_US: AtomicU32 = AtomicU32::new(0);
+/// APRS-56.4, the last capture's timeline: the APRS squelch's lag (its first open reading to the slot opening, ms:
+/// the Radio task's), the Radio task's tick period then (10 or 50 ms: a reading can be that late), and the time
+/// from the capture starting to the demodulator first hearing data (ms; 0 when it already heard data in the
+/// first half: the capture began inside the preamble or later).
+pub static SQ_LAG_MS: AtomicU32 = AtomicU32::new(0);
+pub static TICK_PERIOD_MS: AtomicU32 = AtomicU32::new(0);
+pub static FIRST_DATA_MS: AtomicU32 = AtomicU32::new(0);
+
+/// Decoder samples through the slot's decoder: what it finds to the APRS task, the pager's to the UI task, and the
+/// demodulator's carrier detect counted (APRS-56.4). `level`: the miss log's peak; `since_cap`: decoder samples since
+/// the capture began, until data is first heard. Out of line: the live path, the backlog and the drain share it.
+#[inline(never)]
+fn feed(x: &[i16], level: u16, heard: &mut bool, since_cap: &mut Option<u32>) {
+    let Some(slot) = slot_if_owned() else { return };
+    if FT8_WF_TRIGGER.load(Acquire) {
+        if let Some((wf, handed)) = slot.ft8_waterfall_mut() {
+            if !*handed && wf.hops() >= FT8_PARTIAL_HOPS {
+                *handed = true;
+                FT8_WF_TRIGGER.store(false, Release);
+                FT8_WF_STATE.store(THREAD_OWNS, Release);
+                crate::chan::TERM_WAKE.signal(());
+                return;
+            }
+        }
+    }
+    slot.push(
+        x,
+        |f| match f {
+            Found::Frame(b) => frame_found(b),
+            Found::Fx25(b) => fx25_found(b),
+            Found::Miss(m) => miss_found(m, level),
+            Found::Call(_) => {} // DSC: roadmap 6c
+            Found::SstvStart(_) | Found::SstvLine(..) | Found::SstvEnd(_) => sstv_found(f),
+            Found::Acars(b) => acars_found(b),
+            Found::Cw(c) => cw_found(c),
+        },
+        ft8_wf_ready,
+    );
+    let at = since_cap.map(|s| s * 1_000 / ferrite_core::decoders::RATE_HZ);
+    if let Some(s) = since_cap {
+        *s += x.len() as u32;
+    }
+    let busy = slot.busy();
+    if busy && !*heard {
+        HEARD.fetch_add(1, Relaxed); // APRS-56.4
+        if let Some(ms) = at {
+            FIRST_DATA_MS.store(ms, Relaxed); // the start of the chunk it was heard in
+            *since_cap = None;
+        }
+    }
+    *heard = busy;
+}
+
+#[inline(never)]
+fn cw_found(c: u8) {
+    let _ = CW_RX.try_send(c);
+}
+
+fn ft8_wf_ready() {
+    FT8_WF_STATE.store(THREAD_OWNS, Release);
+    crate::chan::TERM_WAKE.signal(());
+}
+
+/// Syncs [`SLOT`] with the requested decoders once the UI task is not borrowing the waterfall.
+#[inline]
+fn sync_slot(sstv: bool, acars: bool, ft8: Option<Ft8DspCfg>, ft8_dirty: &mut bool, aprs: DecoderKind, running: &mut DecoderKind) -> bool {
+    let Some(slot) = slot_if_owned() else { return false };
+    if !sstv && !acars {
+        if let Some(cfg) = ft8 {
+            if *ft8_dirty || !slot.is_ft8() {
+                slot.set_ft8(cfg);
+            }
+            *ft8_dirty = false;
+            *running = DecoderKind::Off;
+            return true;
+        }
+    }
+    *ft8_dirty = false;
+    let claim = if sstv { Claim::Sstv } else if acars { Claim::Acars } else { Claim::None };
+    if slot.is_ft8() || claim != slot.claim() {
+        slot.set(claim, DecoderKind::Off);
+        *running = DecoderKind::Off;
+    }
+    if claim == Claim::None && aprs != *running {
+        *running = aprs;
+        slot.set(Claim::None, aprs);
+    }
+    true
+}
+
+/// What the decoder found, to the task that takes it, each in a frame of its own (ferrite#73): built inline, the
+/// frames' copies for the queues (a frame, a block, ACARS's) all sat in `feed`'s frame on every block of audio, on
+/// the stack the DSP task's interrupt adds to whatever it preempts.
+#[inline(never)]
+fn frame_found(b: &[u8]) {
+    FRAMES.fetch_add(1, Relaxed);
+    let mut fr = Frame { len: b.len().min(FRAME_MAX) as u16, txdelay_10ms: 0, fx25: 0, level: 1, b: [0; FRAME_MAX] };
+    fr.b[..fr.len as usize].copy_from_slice(&b[..fr.len as usize]);
+    if APRS_RX.try_send(Heard::Frame(fr)).is_err() {
+        DROPPED.fetch_add(1, Relaxed);
+    }
+}
+
+#[inline(never)]
+fn fx25_found(b: &uafsk::Fx25Block) {
+    if APRS_RX.try_send(Heard::Fx25(*b)).is_err() {
+        DROPPED.fetch_add(1, Relaxed);
+    }
+}
+
+#[inline(never)]
+fn miss_found(m: &uafsk::Miss, level: u16) {
+    // APRS-56.1: an AX.25 address field, a packet missed; none, a packet whose start was lost (or chance flags in
+    // noise): counted apart, both logged (0 5 9 8; rare, Alex, Nov 4)
+    if m.addresses { &MISSED } else { &NOISE }.fetch_add(1, Relaxed);
+    let _ = APRS_RX.try_send(Heard::Miss(*m, level)); // only for the log: a full queue skips it
+}
+
+#[inline(never)]
+fn acars_found(b: &[u8]) {
+    FRAMES.fetch_add(1, Relaxed);
+    let mut fr = AcarsFrame { len: b.len().min(ferrite_core::acarsrx::FRAME_MAX) as u8, b: [0; ferrite_core::acarsrx::FRAME_MAX] };
+    fr.b[..fr.len as usize].copy_from_slice(&b[..fr.len as usize]);
+    if ACARS_RX.try_send(fr).is_err() {
+        DROPPED.fetch_add(1, Relaxed);
+    }
+}
+
+/// SSTV-2: the decoder's news to the UI task; a row into the ring first. A full queue drops it (the picture keeps
+/// a gap).
+#[inline(never)]
+fn sstv_found(f: Found) {
+    use ferrite_core::sstv::Event;
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let ev = match f {
+        Found::SstvStart(vis) => Event::Start(vis),
+        Found::SstvEnd(whole) => Event::End(whole),
+        Found::SstvLine(y, px) => {
+            let i = NEXT.fetch_add(1, Relaxed) % 4;
+            critical_section::with(|_| unsafe { DecoderPool::write_sstv_row(SLOT.0.get(), i as usize, px) });
+            Event::Line(y, i as u8)
+        }
+        _ => return,
+    };
+    if SSTV_EV.try_send(ev).is_err() {
+        DROPPED.fetch_add(1, Relaxed);
+    }
+}
+
+#[cfg(feature = "bench")]
+pub static WORK_MAX_US: AtomicU32 = AtomicU32::new(0);
+
+
+#[embassy_executor::task]
+pub async fn task() {
+    let mut dec = Decim::new();
+    let mut capturing = false;
+    // What each side asks for, and what runs (DEC-18).
+    let (mut aprs, mut running) = (DecoderKind::Off, DecoderKind::Off);
+    // DEC-25: the slot heard for CW, and the one it decodes now.
+    let (mut cw, mut cw_on) = (ferrite_core::msg::CW_NONE, ferrite_core::msg::CW_NONE);
+    // SSTV-1, ACARS-11, FT8: the open screen has [`SLOT`] while it's up.
+    let (mut sstv, mut acars) = (false, false);
+    let mut ft8: Option<Ft8DspCfg> = None;
+    let (mut ft8_dirty, mut slot_dirty) = (false, false);
+    // LINK-13.4: receive audio for the PC, coded from the same samples the decoder gets (the `AUDIO` mode: 0 none, 1
+    // µ-law, 2 or 3 the bench's raw stream, LINK-13.9). LINK-13.8: the listening stream's gain is its own, ahead of its
+    // coder only (the decoders take the samples as they are).
+    let mut listen = 0u8;
+    let mut stream = Stream::Off;
+    let mut peak = 0i32;
+    // APRS-56: the audio's peak over the last 64-128 ms (two 32-half buckets), a missed packet's level
+    let mut lvl = (0u16, 0u16);
+    let mut halves = 0u32;
+    // TERM-44 (decision 315): the bench's receive level meter, on ADC1's 48 kHz samples ahead of `dec`
+    let mut meter_on = false;
+    #[cfg(feature = "bench")]
+    let mut meter: Option<ferrite_core::rxmeter::Meter> = None;
+    // PWR-26.9: the APRS slot's squelch (the Radio task's), and the halves left of the capture's tail once it shut
+    let (mut sq, mut tail) = (false, 0u32);
+    let mut sq_at: Option<embassy_time::Instant> = None;
+    let mut heard = false; // APRS-56.4: the demodulator's carrier detect at the last block
+    let mut since_cap: Option<u32> = None; // APRS-56.4: decoder samples since the capture began, until data is heard
+    loop {
+        if slot_dirty && sync_slot(sstv, acars, ft8, &mut ft8_dirty, aprs, &mut running) {
+            slot_dirty = false;
+        }
+        // TERM-33's signal only in a `tx` bench build: the others never wait on it, nor carry its generators.
+        #[cfg(all(feature = "tx", feature = "bench"))]
+        let test = TXTEST.wait();
+        #[cfg(not(all(feature = "tx", feature = "bench")))]
+        let test = core::future::pending::<Option<core::convert::Infallible>>();
+        // APRS-56.7: while capturing, a half or, after CAPTURE_DEAD_MS without one, None (the capture is dead)
+        let half = async {
+            if !capturing {
+                return Some(audio::ADC_HALF.wait().await);
+            }
+            match select(audio::ADC_HALF.wait(), embassy_time::Timer::after(embassy_time::Duration::from_ticks(CAPTURE_DEAD_MS * 2))).await {
+                Either::First(h) => Some(h),
+                Either::Second(()) => None,
+            }
+        };
+        match select4(DSP.receive(), half, select(AFSK_TX.wait(), SSTV_TX.wait()), test).await {
+            Either4::First(DspCmd::SstvForce(vis)) => {
+                if let Some(slot) = slot_if_owned() {
+                    slot.sstv_force(vis, sstv_found);
+                }
+            }
+            Either4::First(cmd @ (DspCmd::Decoder(_) | DspCmd::Audio(_) | DspCmd::Meter(_) | DspCmd::Squelch(_) | DspCmd::Sstv(_) | DspCmd::Acars(_) | DspCmd::Ft8(_) | DspCmd::Cw(_))) => {
+                match cmd {
+                    DspCmd::Sstv(on) => sstv = on,
+                    DspCmd::Acars(on) => acars = on,
+                    DspCmd::Cw(slot) => cw = slot,
+                    DspCmd::Ft8(cfg) => {
+                        ft8 = cfg;
+                        ft8_dirty = cfg.is_some();
+                    }
+                    DspCmd::Decoder(k) => aprs = k,
+                    DspCmd::Audio(mode) => {
+                        if mode != listen {
+                            stream.set(mode);
+                            dec = decim(mode); // the raw stream takes the data path (decision 316)
+                        }
+                        listen = mode;
+                    }
+                    DspCmd::Meter(on) => {
+                        meter_on = on && cfg!(feature = "bench");
+                        #[cfg(feature = "bench")]
+                        {
+                            meter = on.then_some(ferrite_core::rxmeter::FRESH);
+                        }
+                    }
+                    DspCmd::Squelch(open) => {
+                        if sq && !open {
+                            tail = ferrite_core::msg::SQ_TAIL_MS / HALF_MS;
+                        }
+                        if open && !sq {
+                            sq_at = Some(embassy_time::Instant::now());
+                        }
+                        sq = open;
+                    }
+                    _ => {}
+                }
+                // DEC-18: APRS first; DEC-25.4: CW only when APRS doesn't want the slot.
+                let kind = ferrite_core::decoders::wanted(aprs, cw);
+                if running == DecoderKind::Cw && (kind != DecoderKind::Cw || cw != cw_on) {
+                    if let Some(slot) = slot_if_owned() {
+                        slot.finish(|f| if let Found::Cw(c) = f { cw_found(c) });
+                    }
+                    if kind == DecoderKind::Cw {
+                        running = DecoderKind::Off;
+                    }
+                }
+                cw_on = cw;
+                slot_dirty = !sync_slot(sstv, acars, ft8, &mut ft8_dirty, kind, &mut running);
+                let claimed = sstv || acars || ft8.is_some();
+                // PWR-26.9: AFSK only while the APRS slot's squelch is open, and its tail; the screen decoders always
+                let want = claimed || kind != DecoderKind::Off && (kind != DecoderKind::Afsk || sq || tail != 0) || listen != 0 || meter_on || MDC_ON.load(Relaxed);
+                if want && !capturing {
+                    clock::for_audio().await; // PWR-26.4: the speed first, never under a running capture
+                    adc::init();
+                    dec = decim(listen);
+                    audio::capture_start();
+                    if running == DecoderKind::Afsk {
+                        CAPTURES.fetch_add(1, Relaxed);
+                        since_cap = Some(0);
+                    }
+                    // PWR-26.9.1: how long after the squelch opened the capture started (the readback's `decode` line),
+                    // to check it lands well inside a packet's TX delay
+                    if let Some(at) = sq_at.take() {
+                        let ms = at.elapsed().as_millis() as u32;
+                        CAPTURE_MS.store(ms, Relaxed);
+                        CAPTURE_MAX_MS.fetch_max(ms, Relaxed);
+                    }
+                } else if !want && capturing {
+                    audio::capture_stop();
+                }
+                capturing = want;
+            }
+            Either4::First(DspCmd::Beep { .. }) => {} // beeps are the BK4829's (SND-11)
+            Either4::Second(None) => {
+                // APRS-56.7: running with no samples: started again from scratch, and counted
+                audio::capture_stop();
+                adc::init();
+                audio::capture_start();
+                CAPTURE_RESTARTS.fetch_add(1, Relaxed);
+            }
+            Either4::Second(Some(half)) => {
+                // APRS-56.4: the half's wake and work times, bench builds only (decision 363)
+                #[cfg(feature = "bench")]
+                let (t0, mhz) = (crate::hal::time::cycles(), crate::hal::clock::mhz().max(1));
+                #[cfg(feature = "bench")]
+                WAKE_MAX_US.fetch_max(t0.wrapping_sub(crate::hal::audio::ADC_AT.load(Relaxed)) / mhz, Relaxed);
+                // PWR-26.4: a capture that started at 24 MHz (the governor didn't answer in time) gets the build's
+                // speed: stopped, the speed asked for, started again; looked at every 10 s.
+                halves = halves.wrapping_add(1);
+                // PWR-26.9: the squelch shut and its tail done: AFSK's capture stops (the build's speed may go)
+                if tail != 0 {
+                    tail -= 1;
+                    if tail == 0 && !sq && running == DecoderKind::Afsk && listen == 0 && !meter_on {
+                        audio::capture_stop();
+                        capturing = false;
+                        continue;
+                    }
+                }
+                if halves.is_multiple_of(RECHECK_HALVES) && clock::is_low() && clock::AUDIO_RAISES.load(Relaxed) {
+                    audio::capture_stop();
+                    clock::for_audio().await;
+                    dec = decim(listen);
+                    audio::capture_start();
+                    continue;
+                }
+                let base = half as usize * BLOCK_IN;
+                let mut out = [0i16; BLOCK_OUT];
+                let mut n = 0;
+                let mut clips = 0;
+                for s in &audio::ADC_BUF[base..base + BLOCK_IN] {
+                    let s = s.load(Relaxed);
+                    clips += ferrite_core::rxlevel::at_rail(s) as u32; // TERM-32.1
+                    dec.push(s, |x| {
+                        if n < BLOCK_OUT {
+                            out[n] = x;
+                            n += 1;
+                        }
+                    });
+                }
+                #[cfg(feature = "bench")]
+                if let Some(m) = &mut meter {
+                    for s in &audio::ADC_BUF[base..base + BLOCK_IN] {
+                        if m.push(s.load(Relaxed)) {
+                            let r = m.report;
+                            METER.lock(|c| c.set(r));
+                        }
+                    }
+                }
+                if clips != 0 {
+                    AUDIO_CLIPS.fetch_add(clips, Relaxed);
+                }
+                peak = out[..n].iter().fold(peak, |p, &x| p.max((x as i32).abs()));
+                lvl.0 = out[..n].iter().fold(lvl.0, |p, &x| p.max(x.unsigned_abs()));
+                if halves.is_multiple_of(LVL_HALVES) {
+                    lvl = (0, lvl.0);
+                }
+                if halves.is_multiple_of(PEAK_HALVES) {
+                    AUDIO_PEAK.store(peak as u32, Relaxed);
+                    peak = 0;
+                }
+                match &mut stream {
+                    Stream::Off => {}
+                    Stream::Listen { pack, sender, agc } => {
+                        // LINK-13.8: scaled for the PC only, held while nothing is heard
+                        let open = ferrite_core::rxaudio::unpack_source(crate::chan::AUDIO_SRC.load(Relaxed)).1 & ferrite_core::rxaudio::SQ_OPEN != 0;
+                        let mut y = out;
+                        // the AGC's steps are per 2 ms chunk (its release rate), whatever the half
+                        for c in y[..n].chunks_mut(ferrite_core::rxlevel::CHUNK) {
+                            agc.chunk(c, open);
+                        }
+                        AUDIO_GAIN.store(agc.gain() as u32, Relaxed);
+                        let mut made = false;
+                        for &x in &y[..n] {
+                            pack.push(x, |b| {
+                                AUDIO_MADE.fetch_add(1, Relaxed);
+                                sender.block(b);
+                                made = true;
+                            });
+                        }
+                        if !made {
+                            sender.drain(false); // decision 331: blocks left waiting go as soon as there's room
+                        }
+                    }
+                    // LINK-13.9: the decoders' samples as they are (no gain)
+                    #[cfg(feature = "bench")]
+                    Stream::Raw(r) => r.chunk(&out[..n]),
+                }
+                if MDC_ON.load(Relaxed) {
+                    mdc_feed(&out[..n]);
+                }
+                feed(&out[..n], lvl.0.max(lvl.1), &mut heard, &mut since_cap);
+                #[cfg(feature = "bench")]
+                WORK_MAX_US.fetch_max(crate::hal::time::cycles().wrapping_sub(t0) / mhz, Relaxed);
+                // Orjux: Signal 不排队；若这一半块处理期间下一半块已经到达，ADC_HALF 会保持已触发，
+                // 下一轮 wait() 立刻返回。24 MHz 下一次处理略超 8 ms 就会让 DSP 中断执行器永远不退出，
+                // 主循环/喂狗全停（日志 BOOT_MARKS irq=2）。丢掉已积压的旧半块，等下一块再进中断。
+                if audio::ADC_HALF.signaled() {
+                    audio::ADC_HALF.reset();
+                }
+            }
+            Either4::Fourth(None) => {} // a stop with nothing playing
+            #[cfg(not(all(feature = "tx", feature = "bench")))]
+            Either4::Fourth(Some(never)) => match never {},
+            #[cfg(all(feature = "tx", feature = "bench"))]
+            Either4::Fourth(Some((g, eq))) => {
+                if capturing {
+                    audio::capture_stop();
+                }
+                play_test(g, eq).await;
+                if capturing {
+                    clock::for_audio().await;
+                    dec = decim(listen);
+                    audio::capture_start();
+                }
+            }
+            Either4::Third(Either::Second(job)) => {
+                // SSTV-5: the picture out of DAC1; the capture (SSTV's own, on its screen) back after. Report 2b:
+                // a page goes out the same way, its own modulator, and the SSTV done flag carries its end too.
+                if capturing {
+                    audio::capture_stop();
+                }
+                let whole = match job {
+                    ferrite_core::pocsagtx::Job::Picture(send) => play_sstv(send).await,
+                    // Orjux (Dec 22 2026): POCSAG pages no longer take this DAC path — the Radio task sends them
+                    // through the BK4829's FSK modem (PAGE_TX, since beta21); dropping the old arm lets LTO remove
+                    // the unused software modulator and keeps the 948 KB F403A image within its flash.
+                    ferrite_core::pocsagtx::Job::Page { .. } => true,
+                    ferrite_core::pocsagtx::Job::Mdc { op, id } => {
+                        play_mdc(op, id).await;
+                        true
+                    }
+                    ferrite_core::pocsagtx::Job::Tail => {
+                        play_tail().await;
+                        true
+                    }
+                };
+                if capturing {
+                    clock::for_audio().await;
+                    adc::init();
+                    dec = decim(listen);
+                    audio::capture_start();
+                }
+                SSTV_DONE.signal(whole);
+                MDC_DONE.signal(whole);
+                TAIL_DONE.signal(whole);
+                crate::chan::TERM_WAKE.signal(());
+            }
+            Either4::Third(Either::First(frame)) => {
+                if capturing {
+                    audio::capture_stop();
+                }
+                play(&frame).await;
+                // PWR-26.9.1: a digipeater's copy comes back before the squelch's open reaches here (Alex, Nov 4,
+                // clear: the speaker broke squelch on the echo, nothing framed): capture now, whatever the squelch.
+                if running == DecoderKind::Afsk {
+                    tail = tail.max(ferrite_core::msg::AFTER_TX_MS / HALF_MS);
+                }
+                let want = capturing || running == DecoderKind::Afsk;
+                if want {
+                    clock::for_audio().await;
+                    if !capturing {
+                        adc::init();
+                    }
+                    dec = decim(listen);
+                    audio::capture_start();
+                }
+                capturing = want;
+                AFSK_DONE.signal(true);
+                crate::chan::TERM_WAKE.signal(()); // the UI task's APRS unkeys now, not at its next 20 ms pass
+            }
+        }
+    }
+}
+
+/// One frame out of DAC1: both halves filled, then each half refilled as it goes out; mid-scale after the last
+/// sample, and stopped once that has played too.
+async fn play_mdc(op: u8, id: u16) {
+    crate::diag::log(crate::diag::kind::DSP_TX, 2, 3);
+    let mut m = ferrite_core::mdctx::Tx::new(op, ferrite_core::mdc::ARG_PTT, id, ferrite_core::audio::DAC_HZ);
+    let fill = |half: usize, m: &mut ferrite_core::mdctx::Tx| -> bool {
+        let mut more = true;
+        for d in &audio::DAC_BUF[half * BLOCK_DAC..(half + 1) * BLOCK_DAC] {
+            let s = if more { m.next() } else { None };
+            more &= s.is_some();
+            d.store(to_dac(s.unwrap_or(0)), Relaxed);
+        }
+        more
+    };
+    let mut more = fill(0, &mut m) && fill(1, &mut m);
+    clock::for_audio().await;
+    audio::DAC_HALF.reset();
+    audio::play_start();
+    let mut tail = 2;
+    while tail > 0 {
+        let half = audio::DAC_HALF.wait().await as usize;
+        if more {
+            more = fill(half, &mut m);
+        } else {
+            fill(half, &mut m);
+            tail -= 1;
+        }
+    }
+    audio::play_stop();
+    crate::diag::log(crate::diag::kind::DSP_TX, 3, 3 | (1 << 8));
+}
+
+/// 自定义尾音播放：DSP 任务按 48 kHz DAC 半块（128 拍）直接读 SPI 尾音槽（16 kHz μ-law，每字节保持 3 拍）。
+/// 0.9.16-beta20：从 Radio 任务搬到 DSP 中断执行器——Radio 任务会被更高优先级的采集/输入抢占
+/// （一次收音调谐可到 8 ms），DAC 半块只有 2.7 ms，丢了半块就是听到的「断断续续」；DSP 播时采集先停，
+/// 整段半块都在这里喂满。播放期间 Radio 置 `tail_playing`，Storage 暂停擦写；`store::part_read` 不再挡 UI
+/// 字库（beta21：读取关中断，几十 µs，和 DSP 读不会互相抢 SPI）。
+struct TailFill {
+    /// 下一个要读的 μ-law 字节在 `tail.bin` 里的偏移。
+    next: u32,
+    /// 当前保持的采样。
+    cur: i16,
+    /// `cur` 还要保持几拍。
+    hold: u8,
+    /// 连续读失败次数（约 60 个半块后放弃，避免 Flash 一直不可读时卡在播放里）。
+    fails: u8,
+}
+
+/// 填 DAC 的一个半块（`half`: 0 或 1）。返回 true 表示还有数据要接着播。
+#[inline(never)]
+fn fill_tail(st: &mut TailFill, len: u32, src: &mut [u8; 48], half: usize) -> bool {
+    use core::sync::atomic::Ordering::Relaxed;
+    let buf = &audio::DAC_BUF[half * BLOCK_DAC..(half + 1) * BLOCK_DAC];
+    let h0 = (st.hold as usize).min(BLOCK_DAC);
+    let need = (BLOCK_DAC - h0 + 2) / 3;
+    let total = ((len - st.next) as usize).min(need);
+    if total > 0 && !ferrite_core::part::read_tail_body(st.next, &mut src[..total]) {
+        // 正常不会走到：播放前已把 UI/Storage 的 Flash 读取让开。真遇到一次瞬时占用就保留上一块内容并在下一半块重试，
+        // 不把整半块清零（清零就是一个 2.7 ms 的静音坑）；连续 60 个半块都读不到才放弃，避免卡死 DSP 任务。
+        st.fails += 1;
+        if st.fails >= 60 {
+            st.next = len;
+            st.hold = 0;
+            return false;
+        }
+        return true;
+    }
+    st.fails = 0;
+    let mut h = h0;
+    let mut got = 0usize;
+    let mut i = 0usize;
+    while i < BLOCK_DAC {
+        if h > 0 {
+            buf[i].store(to_dac(st.cur), Relaxed);
+            h -= 1;
+            i += 1;
+        } else if got < total {
+            st.cur = ferrite_core::tonegen::tail_sample(src[got]);
+            got += 1;
+            buf[i].store(to_dac(st.cur), Relaxed);
+            i += 1;
+            h = 2; // 本拍 + 再保持 2 拍 = 每个字节 3 拍
+        } else {
+            for d in &buf[i..] {
+                d.store(to_dac(0), Relaxed);
+            }
+            st.hold = 0;
+            st.next = len;
+            return false;
+        }
+    }
+    st.next += got as u32;
+    st.hold = h as u8;
+    st.next < len || st.hold > 0
+}
+
+/// 自定义尾音从 SPI 尾音槽经 DAC1 播完（调用前 Radio 已把芯片切到数据音频链并置 `tail_playing`）。
+async fn play_tail() {
+    let len = ferrite_core::part::tail_len();
+    if len == 0 {
+        return;
+    }
+    let mut st = TailFill { next: 0, cur: 0, hold: 0, fails: 0 };
+    let mut src = [0u8; 48];
+    // 等 Flash 空闲（Radio 已置停读闸门，这里只等在途的一次读取结束，通常不到 1 ms）。
+    let mut tries = 0u32;
+    let mut ready = false;
+    while tries < 50 {
+        if ferrite_core::part::read_tail_body(0, &mut src[..1]) {
+            ready = true;
+            break;
+        }
+        embassy_time::Timer::after_millis(1).await;
+        tries += 1;
+    }
+    if !ready {
+        return;
+    }
+    let _ = fill_tail(&mut st, len, &mut src, 0);
+    let mut more = fill_tail(&mut st, len, &mut src, 1);
+    clock::for_audio().await;
+    audio::DAC_HALF.reset();
+    audio::play_start();
+    let mut tail = 2u8; // 播完后再给 2 个静音半块（约 5 ms）收尾
+    while tail > 0 {
+        let half = audio::DAC_HALF.wait().await as usize;
+        if more {
+            more = fill_tail(&mut st, len, &mut src, half);
+        } else {
+            let _ = fill_tail(&mut st, len, &mut src, half);
+            tail -= 1;
+        }
+    }
+    audio::play_stop();
+}
+
+/// 一块判别器音频喂给 MDC 解调器；解出一帧就交给 UI 任务（`MDC` 通道，`decode.rs` 每轮取）。
+fn mdc_feed(x: &[i16]) {
+    MDC_RX.lock(|c| {
+        let mut r = c.take().unwrap_or_else(|| ferrite_core::mdcrx::Rx::new(ferrite_core::decoders::RATE_HZ));
+        r.push(x, |p| {
+            let _ = MDC.try_send(p);
+            crate::chan::TERM_WAKE.signal(());
+        });
+        c.set(Some(r));
+    });
+}
+
+async fn play(f: &Burst) {
+    crate::diag::log(crate::diag::kind::DSP_TX, 0, f.len);
+    // The TX delay's flags first: the transmitter's key-up fits in them. FX.25 (APRS-45) when a frame alone asks
+    // for it; KISS-14: a client's frames back to back.
+    let cfg = afsk_tx_at(f.txdelay_10ms as u16 * 10, f.level);
+    let mut enc = None;
+    let mut m = uafsk::Modulator::from_bits(burst_bits(&f.b[..f.len as usize], f.fx25, &cfg, &mut enc), cfg);
+    let fill = |half: usize, m: &mut uafsk::Modulator<TxBits>| -> bool {
+        let mut more = true;
+        for d in &audio::DAC_BUF[half * BLOCK_DAC..(half + 1) * BLOCK_DAC] {
+            let s = if more { m.next() } else { None };
+            more &= s.is_some();
+            d.store(to_dac(s.unwrap_or(0)), Relaxed);
+        }
+        more
+    };
+    let mut more = fill(0, &mut m) && fill(1, &mut m);
+    clock::for_audio().await; // PWR-26.4
+    audio::DAC_HALF.reset();
+    audio::play_start();
+    // After the modulator ends: one half of silence written, then wait for it to play.
+    let mut tail = 2;
+    while tail > 0 {
+        let half = audio::DAC_HALF.wait().await as usize;
+        if more {
+            more = fill(half, &mut m);
+        } else {
+            fill(half, &mut m);
+            tail -= 1;
+        }
+    }
+    audio::play_stop();
+    crate::diag::log(crate::diag::kind::DSP_TX, 1, f.len);
+}
+
+/// SSTV-5: a picture to send, read from its slot a few rows ahead (the SPI flash, `part_read`: never inside the
+/// sample loop) or drawn (the test card).
+struct FlashPic {
+    src: u8,
+    call: [u8; 10],
+    /// The stored picture's lines (SSTV-5.3: a shorter one repeats its last), and the rows skipped at the top
+    /// (Robot 36's 240 from the middle of 256).
+    lines: u16,
+    skip: u16,
+    rows: [[u8; ferrite_core::sstv::ROW_LEN]; 4],
+    tag: [u16; 4],
+}
+
+impl FlashPic {
+    #[inline(never)]
+    fn new(s: &ferrite_core::sstv::Send, mode: &usstv::Mode) -> FlashPic {
+        use ferrite_core::sstv::{slot_addr, Header, HEADER_LEN, LINES, TEST_CARD};
+        let mut lines = LINES as u16;
+        if s.src != TEST_CARD {
+            let mut h = [0xFFu8; HEADER_LEN];
+            lines = (crate::store::part_read(slot_addr(s.src), &mut h)).then(|| Header::decode(&h)).flatten().and_then(|h| h.lines).unwrap_or(LINES as u16).max(1);
+        }
+        // SSTV-5.3: the picture's own middle (a 256-line one sent in Robot 36 loses 8 at each end; a 240-line one none).
+        let skip = lines.saturating_sub(mode.lines) / 2;
+        FlashPic { src: s.src, call: s.call, lines, skip, rows: [[0x80; ferrite_core::sstv::ROW_LEN]; 4], tag: [u16::MAX; 4] }
+    }
+
+    fn row_of(&self, y: usize) -> u16 {
+        ((y as u16).saturating_add(self.skip)).min(self.lines - 1)
+    }
+
+    /// The rows frame `f` and the next use, read now if they aren't here.
+    fn prefetch(&mut self, mode: &usstv::Mode, f: u16) {
+        if self.src == ferrite_core::sstv::TEST_CARD {
+            return;
+        }
+        let used = |f: u16| -> core::ops::Range<u16> {
+            let l = mode.lines_of(f);
+            match mode.layout {
+                usstv::mode::Layout::Robot if f.is_multiple_of(2) => f..(f + 2).min(mode.lines),
+                usstv::mode::Layout::Robot => f - 1..f + 1,
+                _ => l,
+            }
+        };
+        let (a, b) = (used(f), used((f + 1).min(mode.frames - 1)));
+        let want = a.start.min(b.start)..a.end.max(b.end);
+        for y in want.clone() {
+            let r = self.row_of(y as usize);
+            if self.tag.contains(&r) {
+                continue;
+            }
+            let Some(k) = (0..4).find(|&k| !want.clone().any(|w| self.row_of(w as usize) == self.tag[k])) else { return };
+            if crate::store::part_read(ferrite_core::sstv::row_addr(self.src, r), &mut self.rows[k]) {
+                self.tag[k] = r;
+            }
+        }
+    }
+}
+
+impl usstv::Picture for FlashPic {
+    fn rgb(&mut self, x: usize, y: usize) -> (u8, u8, u8) {
+        if self.src == ferrite_core::sstv::TEST_CARD {
+            return ferrite_core::sstv::test_card(x, self.row_of(y) as usize, &self.call);
+        }
+        let r = self.row_of(y);
+        match self.tag.iter().position(|&t| t == r) {
+            Some(k) => usstv::color::from565(u16::from_le_bytes([self.rows[k][2 * x], self.rows[k][2 * x + 1]])),
+            None => (128, 128, 128), // not read in time: grey
+        }
+    }
+}
+
+/// SSTV-5: a picture out of DAC1, VIS first, until it ends or [`SSTV_STOP`]; true when all of it went.
+async fn play_sstv(s: ferrite_core::sstv::Send) -> bool {
+    crate::diag::log(crate::diag::kind::DSP_TX, 2, 1);
+    let Some(mode) = usstv::Mode::by_vis(s.vis) else {
+        crate::diag::log(crate::diag::kind::DSP_TX, 3, 1);
+        return false;
+    };
+    let mut pic = FlashPic::new(&s, mode);
+    let mut e = usstv::Encoder::new(mode, ferrite_core::audio::DAC_HZ, s.amp).hold(usstv::HOLD_US);
+    SSTV_STOP.store(false, Relaxed);
+    SSTV_FRAME.store(0, Relaxed);
+    pic.prefetch(mode, 0);
+    let fill = |half: usize, e: &mut usstv::Encoder, pic: &mut FlashPic, more: bool| -> bool {
+        let mut more = more;
+        for d in &audio::DAC_BUF[half * BLOCK_DAC..(half + 1) * BLOCK_DAC] {
+            let x = if more { e.next(pic) } else { None };
+            more &= x.is_some();
+            d.store(to_dac(x.unwrap_or(0)), Relaxed);
+        }
+        more
+    };
+    let mut more = fill(0, &mut e, &mut pic, true);
+    more = fill(1, &mut e, &mut pic, more);
+    clock::for_audio().await; // PWR-26.4
+    audio::DAC_HALF.reset();
+    audio::play_start();
+    let mut stopped = false;
+    let mut tail = 2;
+    while tail > 0 {
+        let half = audio::DAC_HALF.wait().await as usize;
+        if more && SSTV_STOP.load(Relaxed) {
+            (more, stopped) = (false, true);
+        }
+        if more {
+            pic.prefetch(mode, e.frame());
+            SSTV_FRAME.store(e.frame() as u32, Relaxed);
+        } else {
+            tail -= 1;
+        }
+        more = fill(half, &mut e, &mut pic, more);
+    }
+    audio::play_stop();
+    let ok = !stopped;
+    crate::diag::log(crate::diag::kind::DSP_TX, 3, 1 | ((ok as u16) << 8));
+    ok
+}
+
+/// TERM-33, TERM-34: the test signal out of DAC1 until [`TXTEST`] says stop (None); a new generator (Some) takes
+/// over from the next half filled, DAC1 still running (the suite's steps). Each generator loops or ends in silence
+/// by itself. Then a half of silence, and stopped once that has played. TERM-33.16: the samples through the
+/// equaliser asked for (its 380-byte delay line lives here, in the DSP task's future: bench builds only).
+#[cfg(all(feature = "tx", feature = "bench"))]
+async fn play_test(mut g: ferrite_core::txtest::Gen, eq: ferrite_core::txeq::Eq) {
+    use ferrite_core::txeq::Fir;
+    let mut fir = Fir::new(eq);
+    let fill = |half: usize, g: Option<&mut ferrite_core::txtest::Gen>, fir: &mut Fir| match g {
+        Some(g) => {
+            for d in &audio::DAC_BUF[half * BLOCK_DAC..(half + 1) * BLOCK_DAC] {
+                d.store(to_dac(fir.run(g.sample())), Relaxed);
+            }
+        }
+        None => {
+            for d in &audio::DAC_BUF[half * BLOCK_DAC..(half + 1) * BLOCK_DAC] {
+                d.store(to_dac(0), Relaxed);
+            }
+        }
+    };
+    fill(0, Some(&mut g), &mut fir);
+    fill(1, Some(&mut g), &mut fir);
+    clock::for_audio().await; // PWR-26.4
+    audio::DAC_HALF.reset();
+    audio::play_start();
+    loop {
+        use embassy_futures::select::{select, Either};
+        match select(audio::DAC_HALF.wait(), TXTEST.wait()).await {
+            Either::First(half) => fill(half as usize, Some(&mut g), &mut fir),
+            Either::Second(Some((next, e))) => {
+                g = next;
+                if e != fir.eq() {
+                    fir = Fir::new(e);
+                }
+            }
+            Either::Second(None) => break,
+        }
+    }
+    // Both halves silent, so whichever plays next is mid-scale; then off.
+    for _ in 0..2 {
+        let half = audio::DAC_HALF.wait().await as usize;
+        fill(half, None, &mut fir);
+    }
+    audio::play_stop();
+}
