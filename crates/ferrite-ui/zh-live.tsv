@@ -1,0 +1,848 @@
+# 界面里直接写在源码里的英文（不进文本包），在绘制时查表替换。
+# English<TAB>中文；只在整串相等时替换。文案按业余无线电的习惯说法。
+Battery Save	省电模式
+Low Power Mode	低功耗模式
+Monitor	监听
+Mode	模式
+Name	名称
+Number	编号
+Zone	分区
+Reverse	倒频
+Tone	亚音
+Power	功率
+Hits	命中
+Skips	已跳过
+Last hits	最近命中
+Scan all	全段扫描
+In scans	参与扫描
+this scan only	仅本次扫描
+Unskip	移出跳过表
+Clear all	全部清空
+Resume	继续扫描
+Sort by distance	按距离排序
+new zone	新建分区
+Zone full	分区已满
+Zone name	分区名称
+Zone editor	编辑分区
+ScanLists	扫描列表
+Scope	频谱
+Scope centre	频谱中心
+Scope on	频谱已开
+Scope paused	频谱暂停
+Scope settings	频谱设置
+Marker	标记
+centre	中心
+Strongest nearby signal	附近最强信号
+Hold	长按
+Counter	频率计
+To VFO	转到 VFO
+Now	当前
+Listening...	监听中…
+Release: done	松开完成
+Key test	按键测试
+Press a key	请按键
+Any key	任意键
+All keys locked	按键已全锁
+Keypad locked	按键已锁
+Keys unlocked	按键已解锁
+Locked:	已锁定：
+hold # to unlock	长按 # 解锁
+Hold: unlock	长按解锁
+* all · 0 all but PTT	* 全锁 · 0 除 PTT
+PTT works	PTT 可用
+PTT too	PTT 也锁
+Press # for help	按 # 看帮助
+Extend TX	扩展发射
+Refused	已拦截
+Can't transmit	无法发射
+Go there	前往
+Close	关闭
+Allowed	允许
+Frequency	频率
+Frequency, MHz	频率（MHz）
+Channel number	信道号
+Add a repeater	添加中继
+Repeater	中继
+Repeaters	中继
+Simplex	直频
+Tone gate	亚音门
+Crossband repeater	跨段中继
+Timeout	超时
+Hang	挂尾
+Speaker	扬声器
+Can't start yet	暂时无法开始
+Side 1	侧键 1
+VHF and UHF, two chips	VHF 与 UHF 双芯片
+Tone sounding	正在发亚音
+Silence	静音
+Alert	警报
+Warning	警告
+Weather	天气
+Weather service	气象台
+Weather alerts	天气警报
+Weather alert (SAME)	天气警报（SAME）
+Issued	发布
+Until	至
+Areas	区域
+Event	事件
+Events	事件
+Event log	事件记录
+Event detail	事件详情
+Source	来源
+Function	功能
+Baud	波特率
+Capcode	寻呼码
+Pager	寻呼机
+POCSAG pager	POCSAG 寻呼
+Pager capcode	寻呼码
+Pager frequency, MHz	寻呼频率（MHz）
+Pager off	寻呼关
+Pager on	寻呼开
+Pager settings	寻呼设置
+Pager slot	寻呼时隙
+Pages heard, newest first	已收寻呼，新的在前
+Mark all read	全部已读
+Options	选项
+Filter	滤波
+Thresholds	门限
+Levels	电平
+Decided by	判定依据
+From calibration	取自校准
+User trims	用户校准
+Trims	校准
+The chip	芯片
+Checks	校验
+Passed	通过
+Status	状态
+CRC at install	安装时 CRC 校验
+Matches	匹配
+Not measured	未测量
+Not checked	未校验
+Keep	保留
+Continue	继续
+Apply	应用
+Choose	选择
+Done	完成
+End	结束
+Exact	精确
+Empty	空
+Never	从不
+None yet	暂无
+No fix	未定位
+No fix yet	尚未定位
+No hits yet	暂无命中
+No home channel	未设主信道
+No item	无此项
+No messages	暂无消息
+No options	无可用选项
+No options here	此处无选项
+No pages yet	暂无寻呼
+No passes yet	暂无过境
+No position	无位置
+No range presets	未设范围预设
+No satellites	无卫星
+No satellites in view	视野内无卫星
+No skip list	跳过表为空
+No stations heard yet	尚未收到台站
+No stations saved	未保存台站
+No such event	无此事件
+No such message	无此消息
+No such preset	无此预设
+No such station	无此台站
+No such waypoint	无此航点
+No text	无文字
+No tone	无亚音
+No word	无词
+No zones	无分区
+Nothing heard yet	尚未收到任何信号
+Nothing logged	无记录
+Nothing received yet	尚未收到
+Nothing recent	最近无记录
+Nothing since power-on	开机以来无记录
+Nothing skipped	无跳过项
+Nothing to send	无可发送内容
+Nothing to skip	无可跳过项
+Nothing yet	暂无
+No answer	无应答
+No callsign	未设呼号
+No channel	无信道
+No channels	无信道
+No channels here	此处无信道
+No channels yet	尚未添加信道
+No clock yet	尚无时间
+No contacts	无联系人
+No DTMF	无 DTMF
+No GPS fix	未定位
+No GPS fix here	此处无定位
+No RDS	无 RDS
+No VOX	未开 VOX
+Not connected	未连接
+Not sending	未发送
+Not sent	未送达
+Not set	未设置
+Not saved	未保存
+Not deleted	未删除
+Not installed	未安装
+Not read yet	尚未读取
+Not in HF mode	不在 HF 模式
+Not in region	不在允许频段
+Not amateur	非业余频段
+Nothing	无
+Off duty	非值班
+Ok, see you	73，再见
+On a compass	按罗盘方位
+Passes	过境
+Pass	过境
+Alarm	提醒
+Rises	升起
+Rises in	距离升起
+Alarm before it rises	升起前提醒
+Max	最高
+Min	最低
+Lowest pass	最低过境
+ISS downlink	ISS 下行
+From the sun	来自太阳
+Azimuth · point to	方位角·指向
+Elevation · tilt up	仰角·抬高
+Plot	轨迹
+Point	指向
+Grid	网格
+Grid square	网格坐标
+Altitude	高度
+Course	航向
+Direction	方向
+Position	位置
+Local time	本地时间
+GPS is off	GPS 未开
+GPS off	GPS 关
+GPS fix	GPS 定位
+GPS satellites	GPS 卫星
+Needs a GPS fix	需要 GPS 定位
+No GPS fix, set 0 6 9	未定位，请设 0 6 9
+Used when there is no fix	无定位时使用
+Use as fixed position	用作固定位置
+Nearest waypoint	最近航点
+Go to waypoint	前往航点
+Waypoint	航点
+Waypoints	航点
+From GPS	取自 GPS
+North up	上北下南
+from here	距此处
+Direct	直连
+direct	直连
+Voice	语音
+Talk	通话
+Trim	校准
+Timeout·	超时
+Quiet  · PTT talks here	静噪·按 PTT 通话
+· PTT talks here	· 按 PTT 通话
+broadcast	广播
+Listen	收听
+Seek	搜索
+Auto	自动
+AGC	AGC
+Filter	滤波
+Bandwidth	带宽
+Low	低
+Mid	中
+High	高
+LOW	低
+MID	中
+HIGH	高
+RX	接收
+TX	发射
+RX only	仅接收
+RX tone	收亚音
+RX set. Set the TX tone too	已设收亚音，是否也设发亚音？
+Set the TX tone too	也设发亚音？
+Tone picker	选择亚音
+Tone search	亚音搜索
+Tone saved	亚音已保存
+Listening for CTCSS and DCS	正在扫描亚音…
+Use heard	采用收到的亚音
+Find the CTCSS or DCS in use	找出对方在用的亚音
+Tones for alerts	警报提示音
+CW	CW
+CW ID	CW 标识
+CW  data  phone	CW　数据　语音
+Send your callsign in CW	用 CW 发呼号
+Type	输入
+Type it	输入
+Type and send DTMF	输入并发送 DTMF
+DTMF dialer	DTMF 拨号
+DTMF memories	DTMF 记忆
+DTMF memory	DTMF 记忆
+DTMF memory name	DTMF 记忆名
+DTMF saved	DTMF 已保存
+DTMF sequence	DTMF 序列
+Hear the digits you send	回听你发出的数字
+No DTMF	无 DTMF
+Insert	插入
+Copy	复制
+Copy to VFO	复制到 VFO
+Cut	剪切
+Paste	粘贴
+Quick	快捷
+Quick messages	快捷消息
+Quick message	快捷消息
+Call me	回电给我
+On my way	马上到
+Where are you?	你在哪？
+QSL, thanks	抄收了，谢谢
+QRT for now	先关机了
+Ok, see you	73，再见
+Write	写
+Write a message	写消息
+Write done	写入完成
+Write cancelled	已取消写入
+Send	发送
+Reply	回复
+Messages	消息
+Message	消息
+Received	已收到
+acked	已确认
+failed	失败
+new	新
+New	新
+None	无
+From	来自
+To	发往
+Page	页
+Path	路径
+Comment	备注
+Contact	联系人
+Contact name	联系人名
+Contact callsign	联系人呼号
+Contact saved	联系人已保存
+Msg	消息
+Msgs	消息
+Bad	差
+Good	好
+Bad Mic-E	Mic-E 有误
+Weather for a place	某地天气
+Station	台站
+Stations	台站
+APRS	APRS
+APRS Beacon	APRS 信标
+APRS KISS	APRS KISS
+APRS Mode	APRS 模式
+APRS Tracker	APRS 跟踪
+APRS frequency	APRS 频率
+APRS frequency, MHz	APRS 频率（MHz）
+APRS mode	APRS 模式
+APRS mode off	APRS 模式关
+APRS mode on	APRS 模式开
+APRS mode back	APRS 模式恢复
+APRS path	APRS 路径
+APRS sent	APRS 已发
+APRS slot	APRS 时隙
+APRS station	APRS 台站
+APRS traffic	APRS 通信
+APRS, watch on	APRS，守听中
+APRS off meanwhile	APRS 暂时关闭
+Beacon	信标
+Beacon on/off	信标开关
+Beacon off	信标关
+Beacon now	立即发信标
+Beacon now / done	立即发信标／完成
+Beacon comment	信标备注
+Beacon after you talk	通话后发信标
+Beacon and message power	信标与消息功率
+Beacons off	信标关
+beacon now	立即发信标
+No beacons sent since power-on	开机以来未发信标
+SSTV	SSTV
+SSTV sent	SSTV 已发
+SSTV picture	SSTV 图
+SSTV stopped	SSTV 已停
+Sending stopped	发送已停止
+TX timeout	发射超时
+TX windows	可发频段
+TX locked	发射锁定
+Not allowed	不允许
+No split TX	无分频发射
+No remote TX	无远程发射
+No room	空间不足
+No remote	无远程
+Not possible now	当前不可用
+Too long	过长
+Try	试试
+Checks	检查
+Test	测试
+Test card	测试卡
+TOP	顶部
+Top 40	前 40
+Tower	塔台
+Trailhead	登山口
+We	我们
+You	你
+you	你
+yours	你的
+ours	我们的
+true	真
+false	假
+layout	布局
+factory	出厂
+official	官方
+open	打开
+opens	打开
+relay	中继
+power	功率
+pause	暂停
+paused	已暂停
+stopped	已停止
+stopped by	被…停止
+stopped the alarm	已停止提醒
+skip	跳过
+skipped	已跳过
+skipped in scans	扫描中跳过
+stays direct	保持直连
+wraps to Global	绕回全局
+spkmic	扬声器麦
+km	公里
+Target	目标
+now	刚刚
+Go on	继续
+Band	频段
+Airband	航空频段
+Bands	频段
+Scan	扫描
+SCAN	扫描
+Watch	守听
+Watch off	停止守听
+Watch paused	守听暂停
+Follow	跟随
+Off	关
+On	开
+Empty	空
+Never	从不
+Auto	自动
+Metric	公制
+DDM	度分
+DMS	度分秒
+Dark	深色
+Light	浅色
+Watch	表盘
+Bars	柱状
+Beep on	提示音开
+Beep off	提示音关
+Freq	频率
+Knob	旋钮
+Hold MENU	按住菜单
+hold 3	按住3
+hold 4	按住4
+hold 7	按住7
+hold 9	按住9
+Recent List	最近列表
+Recent list	最近列表
+Between bands	波段之间
+Loading SSB patch	载入SSB
+For USB, LSB and CW	USB/LSB/CW
+MODE   SIDE2 next	模式：SIDE2 切换
+Satellites	卫星
+All	全部
+Alarm on	提醒已开
+Release	松开
+Reset	复位
+Load them from Ferrite Console	用 OrjuxConsole 载入
+GPS time, or set it at 0 6 6	用 GPS 时间，或在 0 6 6 设置
+A GPS fix, or the fixed one (0 6 9)	等 GPS 定位，或用固定位置（0 6 9）
+No passes in 24 h	24 小时内无过境
+Pass over	过境结束
+Pass gone	已过境
+Uplink power	上行功率
+Both sides	双段
+70 cm only	只 70cm
+Full	全双工
+Half	半双工
+Receive only	仅接收
+Sets in	距落下
+Muted while you talk (HD)	讲话时静音（半双工）
+Hearing yourself through it	听到自己的信号
+Listening for yourself	正在听自己
+Low: hard to hear	低：不好抄
+after you release PTT	松开 PTT 后
+from the next key-up	下次按下起
+not keyed	未发射
+release PTT	松开 PTT
+rises	升起
+sets	落下
+true bearing	真方位
+where it rises	升起方位
+sun too low	太阳太低
+falling	下降
+BACK for the list	BACK 返回列表
+Doppler	多普勒
+Duplex	双工
+Transponder	转发器
+Uplink power: Low	上行功率：低
+Uplink power: Mid	上行功率：中
+Uplink power: High	上行功率：高
+No TX	不发射
+Answers messages to you	只回发给你的报文
+Reply to	回复对象
+Everyone (*)	所有人 (*)
+Delay	延迟
+Busy lock	防占线
+EDIT	修改
+Hold 9	按住9
+save as a channel	存为信道
+Hold 0	按住0
+jumps to the home channel	跳到主信道
+# pauses it	# 暂停
+# to spell it	# 拼写
+* skips it once	* 跳过一次
+1016 contacts	1016 个联系人
+16 presets	16 个预设
+256 channels at most	最多 256 信道
+4 messages sending	4 条报文发送中
+4 to 6 digits	4 到 6 位数字
+48 per preset	每预设 48 个
+<18 MHz or hidden	<18 MHz 或隐藏
+ALERT	警报
+Auto (GPS)	自动（GPS）
+BACK stops it	BACK 停止
+Bad code	代码错误
+Below 64 MHz	低于 64 MHz
+CB channels only	仅 CB 信道
+CB channels skipped	跳过 CB 信道
+Calibration	校准
+Channel-only	仅信道
+Clarifier	微调
+Copied to VFO	已复制到 VFO
+Date and time	日期时间
+Digipeated	已转发
+Empty memory	存储为空
+FT8 grid	FT8 网格
+Fixed position set	固定位置已设
+HF mode	短波模式
+HF needs the relay	需要中继转发
+Hidden channels	隐藏信道
+Hold V/M	长按 V/M
+KISS on	KISS 开
+Listen first	先监听
+Location code	位置码
+Message deleted	报文已删
+Message queued	报文已排队
+Message rejected	报文被拒
+Message retries	报文重试
+Monitor off	监听关
+New zone	新分区
+Not saved:	未保存：
+OK sets the TX frequency	OK 设定发射频率
+Off in 10 s	10 秒后关闭
+Over the line	超出范围
+PIN locked 30 s	PIN 锁 30 秒
+PIN lock off	PIN 锁已关
+PIN set	PIN 已设
+PINs differ	两次 PIN 不同
+Region default	区域默认
+Remote PTT ended	远程 PTT 结束
+Remote keys	远程按键
+Repeater stopped	中继已停
+Reset done	重置完成
+SAME test	SAME 自测
+SIDE1 at the marker	SIDE1 在标记处
+Sending SSTV	发送 SSTV
+Skip list full	跳过表已满
+Skipped	已跳过
+Slot C	槽位 C
+Slot C held by	槽位 C 被占
+Split:	分频：
+Tracker on	跟踪开
+Tuned	已调谐
+V/M: channel	V/M：信道
+VFO set	VFO 已设
+Wrong PIN	PIN 错误
+Waypoint added	航点已加
+Waypoint marked	航点已标记
+all 16 are used	16 个已用完
+broadcast muted	广播已静音
+can't mark here	此处不能标记
+channel editor	信道编辑器
+checking	检查中
+cleared	已清除
+delete one first	先删一个
+emergency frequency	应急频率
+for this scan	本次扫描
+hold # to leave	长按 # 退出
+hold SIDE1+2: off	按住 SIDE1+2 关闭
+in the channel	在信道里
+in this zone	本分区内
+like 202610081430	如 202610081430
+like FN31 or FN31PR	如 FN31 或 FN31PR
+like OL63 or OL63AB	如 OL63 或 OL63AB
+like VE3KPW-9	如 VE3KPW-9
+like WIDE1-1,WIDE2-1	如 WIDE1-1,WIDE2-1
+needs other relay	需另一中继
+never transmit	永不发射
+no channels in range	范围内无信道
+no position	无位置
+pick A or B	选 A 或 B
+press a key	按任意键
+restart to apply	重启后生效
+restored	已恢复
+satellites	卫星
+save it in HF mode	在短波模式下保存
+set	已设
+six digits, not all 0	六位数字，不能全 0
+slot C restored	槽位 C 已恢复
+slot changed	槽位已切换
+to send a beacon	才能发信标
+try again	请重试
+type digits first	先输数字
+type it again	再输一遍
+up to 2097151	最大 2097151
+wait a moment, then retune	稍等再调
+wait for a lock	等待定位
+with that number	该编号
+zone full (256)	分区已满（256）
+Dynamic	动态
+Fixed	固定
+State	状态
+Loads	载入
+Verified	已验证
+Entering HF mode	进入 HF 模式
+Your stock .BTF	你的原厂 .BTF
+0-9 per slot	每段 0-9
+Measuring	测量中
+Needs a callsign	需要呼号
+Battery	电池
+Check	检查
+Clock	时钟
+CPU	处理器
+MCU	主控
+MCU temp	主控温度
+RAM	内存
+Stack free	栈剩余
+Uptime	运行时间
+Bulletins	公告
+SPI parts	SPI 部件
+ID	编号
+Every 2 s	每 2 秒
+4 presets	4 组
+50 km	50 公里
+60 bars	60 柱
+Bluetooth	蓝牙
+24 h	24 时
+RX, TX, heartbeat	收 · 发 · 心跳
+Level 1	1 级
+Chip	芯片
+1 min	1 分
+Up	向上
+Last hit	上次命中
+Person	人物
+BT off	蓝牙关
+16 bytes	16 字节
+APRS first	APRS 优先
+Callsign	呼号
+Logo	标志
+Keys and RX	按键与接收
+With screen	随屏幕
+Packet	报文
+Normal	标准
+Up, Down	上, 下
+Start, Last hit	起点, 上次命中
+En route	在途
+In service	在岗
+Returning	返回
+Committed	任务
+Special	特别
+Priority	优先
+1 digit	1 位
+2 digits	2 位
+3 digits	3 位
+4 digits	4 位
+Ding	叮
+Mail	邮件
+Droid	机器人
+32 bytes	32 字节
+64 bytes	64 字节
+Pause	暂停
+Go	前往
+List	列表
+Mic	话筒
+Case	机壳
+Cable	线缆
+Range	范围
+Ranges	范围
+Ready	就绪
+Link	链路
+Leave	离开
+Found	已找到
+Closed	已关闭
+Connected	已连接
+Kept	已保留
+About	关于
+Menu	菜单
+Tools	工具
+Display	显示
+System	系统
+Installed	已安装
+Dwell	停留
+Distress	遇险
+Emergency frequency	应急频率
+Channels	信道
+Global	全局
+Priority 1	优先 1
+Priority 2	优先 2
+Use	使用
+Shown on home	主页显示
+Sym	符号
+space	空格
+warning	警告
+off	关
+on carrier	有载波
+listening both	双守
+knob: slot	旋钮：槽位
+slot B	槽位 B
+one side only	仅一侧
+scan on	扫描开
+scan off	扫描关
+nearest first	最近优先
+newest first	最新优先
+zones and views	分区与视图
+saved as a waypoint	已存为航点
+hang	挂起
+tight	紧
+Signal now	当前信号
+Squelch, active slot	静噪：当前槽位
+Any key: continue	任意键继续
+THIS RADIO BELONGS TO	本机属于
+Set in Console	在 Console 中设置
+Unofficial build	非官方构建
+Build author	构建者
+SPI flash	SPI 闪存
+SPI flash: no answer	SPI 闪存无响应
+Hold BACK	长按 BACK
+Hold BACK to leave	长按 BACK 退出
+Hold a digit on home	主页长按数字
+Key the other radio close by.	让另一台电台在附近发射。
+Receive only: never transmits.	只收不发。
+The FM broadcast receiver.	FM 广播接收机。
+PTT again to transmit	再按 PTT 发射
+Can't tune	无法调谐
+Can't span 64 MHz	无法跨越 64 MHz
+Delete this zone?	删除此分区？
+Slot A muted	槽位 A 已静音
+Slot A unmuted	槽位 A 未静音
+Sent 2 · Heard 3	已发 2 · 已收 3
+Predicting...	预测中…
+Searching 0:00	搜索中
+3 skipped	跳过 3
+1 skips	跳过 1
+11 heard	收到 11
+5 channels	5 个信道
+7 channels	7 个信道
+6 zones · 21 ch	6 个分区 · 21 信道
+4 of 16 presets	4/16 个预设
+2 areas · 45 mi	2 个区域 · 45 英里
+24 h, GPS	24 时制，GPS
+Simplex: shifts are ignored	单工：忽略差频
+ID off	识别关
+TX Low	发射低
+Last 30 min	最近 30 分钟
+Last pass	上次过境
+Next ID	下个识别
+of 2:00	共 2:00
+Per band: MENU 0 8 9 1	每波段：MENU 0 8 9 1
+Console writes. BACK cancels.	Console 写入，BACK 取消。
+The patch in flash doesn't	闪存中的补丁不
+match a known stock version.	匹配已知的原厂版本。
+name show as Unmapped.	名称显示为未映射。
+it in Ferrite Console.	去 Ferrite Console 里操作。
+VFO, or load them with Ferrite	VFO，或用 Ferrite 载入
+Add channels with hold 9 on a	主页长按 9 添加信道
+You can change this in MENU 0	可在 MENU 0 中更改
+empty (MENU 0 7 6 1).	空（MENU 0 7 6 1）。
+power-on message. May be left	开机提示，可留空
+Optional. Boot screen (MENU 0 6	可选：开机画面（MENU 0 6
+digits type · # letters/digits	数字输入 · # 字母/数字
+OK runs it. On home:	OK 执行。主页：
+ABC · # changes	ABC · # 切换
+none set	未设置
+default 4 · VFO	默认 4 · VFO
+default Simplex · VFO	默认单工 · VFO
+moving left	向左移动
+VFO to channel	VFO 到信道
+Shortcut	快捷键
+Keys·About	按键·关于
+Theme·Light	主题·浅色
+Watch·Resume	守候·继续
+Zones·Broadcast	分区·广播
+Scope·Sat	频谱·卫星
+Pos·Time	位置·时间
+T-O·ID	超时·识别
+Sta·Beacon	状态·信标
+WEATHER ALERT	天气警报
+WELCOME	欢迎
+REPEATERS	中继
+TRANSMIT	发射
+SIMPLEX	单工
+SPLIT	异频
+EDIT B	编辑 B
+Scan start or stop	扫描开/停
+Frequency counter	频率计
+Tap	短按
+Stop	停止
+Open	打开
+Next	下一个
+Back	返回
+Cancel	取消
+Save	保存
+Edit	编辑
+Delete	删除
+Add	添加
+Change	更改
+Yes	是
+No	否
+Search	搜索
+Start	开始
+Set	设置
+Clear	清除
+Loading...	加载中…
+No data	无数据
+Unknown	未知
+Car	汽车
+Home	家
+Digi	数字中继
+WX	气象
+HT	手台
+iGate	网关
+Truck	卡车
+Boat	船
+Selcall	选呼
+Carrier drop	载波消失
+Link test	链路测试
+BT access	蓝牙接入
+Env. Canada	加拿大环境部
+Phone	电话
+Run	运行
+# Start	# 开始
+Copyright 2026 Alex Harvey ·	版权所有 2026 Alex Harvey ·
+Keys are ignored while	按键被忽略，当
+PTT is tested here, not	此处只测试 PTT，不
+For APRS, CW ID and the	用于 APRS、CW 识别和
+No word: # to spell it	无此词：按 # 拼写
+rises S	上升 S
+Event log MENU	事件记录 MENU
+HF MENU	短波 MENU
+Console. Run setup again: MENU	用 Console 重新运行设置：MENU
+Writes	写入
+Simplex	单工
+No zone	无分区
+
+TX pause	发射后停留
+Confirm	确认
+Log	记录
+Picture	图片
+Release: home	松开回主页
+Skip always	总是跳过
+Stop remote	停止远端
+TX too	也发射
+Use fix	用此定位
+Wpt	航点
+again: 4-digit MHz	再按: 4 位 MHz
+Hold #	长按 #
+Nothing here	这里没有
+Offset, kHz	差频（kHz）
