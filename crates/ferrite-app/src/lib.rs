@@ -1,0 +1,3055 @@
+//! # ferrite-app
+//!
+//! The UI state machine, the same on the radio and in the simulator. In: key down/up ([`App::key_down`],
+//! [`App::key_up`]), knob steps ([`App::knob`]), the time ([`App::tick`]) and the Radio task's snapshot of the
+//! three slots ([`LiveAll`]). Out: commands for the Radio task ([`App::pop_cmd`]), channel writes for the store's
+//! owner ([`App::pop_write`]) and the screen, drawn through any [`Panel`] by [`App::render`], which redraws only
+//! what changed (HOME-7).
+//!
+//! No heap and fixed-size state (`size_of::<App>()` is checked by a test). Channels come through
+//! [`chan::ChannelStore`], read on demand.
+//!
+//! Screens live in [`screens`], one module each, plugged in through one registry ([`screens::Screen`]); how to
+//! add one is in that module's documentation, and how each is reached in [`screens::nav`]. The App itself holds
+//! what every screen shares: the three slots, the radio-wide values, the toast, undo, the key tracker and the
+//! commands for the Radio task. Rules are cited by their manual IDs.
+
+#![no_std]
+
+#[cfg(test)]
+extern crate std;
+
+// `txt!` and `txtc!` (the text pack, build.rs): before the modules, which use them.
+include!(concat!(env!("OUT_DIR"), "/txt_macros.rs"));
+
+pub mod aprs;
+pub mod aprs_card;
+pub mod bcast;
+pub mod aprs_live;
+pub mod aprs_traffic;
+pub mod chan;
+pub mod chanscan;
+pub mod chfield;
+pub mod data;
+pub mod gpsdata;
+pub mod input;
+pub mod keymap;
+pub mod keys;
+pub mod lights;
+pub mod local;
+pub mod lpm;
+pub mod link;
+pub mod pager;
+pub mod pinyin;
+pub mod qsy;
+pub mod persist;
+pub mod ports;
+pub mod radio_data;
+pub mod remote;
+pub mod sample;
+pub mod sat;
+pub mod sstv;
+pub mod acars;
+pub mod ft8;
+pub mod screens;
+pub mod slotctl;
+pub mod settings;
+pub mod slot;
+pub mod text;
+pub mod words;
+pub mod term;
+pub mod uistate;
+
+use crate::chan::ZoneId;
+use chan::{ChanWrite, Channel, ChannelStore};
+use screens::alert::AlertInfo;
+use settings::Settings;
+use ferrite_core::freq::{mhz, Freq10};
+use ferrite_core::keys::Key;
+use ferrite_core::msg::{LiveAll, Param, RadioCmd, SLOTS};
+use ferrite_core::rxsleep::Level;
+use ferrite_ui::text::Buf;
+use keys::{KeyEvent, KeyTracker, Press};
+use screens::nav::Dest;
+use screens::shared::REGIONS;
+use slot::{band_near, Item, SlotCfg, BANDS, DEFAULT_CFG, DEFAULT_CHANNEL_CFG, SQ_GLOBAL};
+
+pub use ferrite_ui::panel::Panel;
+pub use screens::Screen;
+/// Maidenhead grid squares to and from a position (GPS-21), for Ferrite Console's channel positions (LINK-53).
+pub use screens::lists::{grid, grid_pos};
+
+/// Toasts show for 3 s (HOME-9); undo is offered for 5 s (EDIT-4, MENU-22).
+/// One hold of # is one lock or unlock: a repeat within this of the last change is the same physical hold.
+pub const LOCK_DEBOUNCE_MS: u32 = 1200;
+pub const TOAST_MS: u32 = 3000;
+/// SAFE-14: the "PTT stuck" popup stays this long after the release.
+pub const STUCK_AFTER_MS: u32 = 2000;
+/// A hold-digit shortcut's popup (HOME-8).
+pub const POPUP_MS: u32 = 1200;
+/// KEY-13: the Keypad lock's popup offers the wider modes.
+pub const LOCK_ASK: &[u8] = "* 全部 · 0 除 PTT".as_bytes();
+pub const UNDO_MS: u32 = 5000;
+/// BOOT-19 (decision 469): the tools that open again at power on, in MENU 0 3's order; [`Settings::resume_tool`]
+/// is 1 + the index. Crossband comes back at its ready screen, not running (opening it never starts it), so
+/// nothing transmits on its own at power on.
+pub const TOOLS: [Dest; 8] = [
+    Dest::BandScope,
+    Dest::Counter,
+    Dest::HfMode,
+    Dest::Crossband,
+    Dest::ToneSearch,
+    Dest::Satellites,
+    Dest::Sstv,
+    Dest::Acars,
+];
+/// [`App`]'s VOX flags (`vox_bits`).
+const VOX_REFUSED: u8 = 1;
+const VOX_SENT: u8 = 2;
+const VOX_SCREEN: u8 = 4;
+/// The refusal beep (SND-4, TEXT-5): short and low, unlike a key beep.
+const REFUSED_HZ: u16 = 440;
+const REFUSED_MS: u16 = 80;
+/// A key beep (SND-3): short and high, so it never sounds like a refusal. Bench-confirm against stock's.
+pub const KEY_BEEP_HZ: u16 = 1000;
+pub const KEY_BEEP_MS: u16 = 30;
+/// An alert's tone (SND-6, INBOX-4): 1050 Hz, as the weather service's attention tone, half a second each
+/// second until acknowledged.
+pub const ALERT_HZ: u16 = 1050;
+pub const ALERT_MS: u16 = 500;
+/// Edit in place ends after 8 s idle (EDIT-6); menus go home after the menu timeout (MENU-28, 0 7 9: 30 s).
+pub const EDIT_IDLE_MS: u32 = 8000;
+pub const MENU_TIMEOUT_MS: u32 = 30_000;
+/// Watch pause (0 1 6 1, default 1 min).
+pub const PAUSE_S: u16 = 60;
+/// After a transmission, watch waits this long by default with the active slot quiet, or until a key (WATCH-16;
+/// nicFW's 30 s). 0 1 6 5 makes it a choice: [`settings::TX_PAUSE_TIMES_S`].
+pub const TX_PAUSE_S: u16 = 30;
+
+/// A band's kept mode/step before the VFO has left it once (VFO-1.1): its region default.
+pub const MODE_UNSET: u8 = 0xF;
+/// [`Slot::modes`]/[`Slot::steps`] with no band left yet.
+pub const MODES_UNSET: u32 = u32::MAX;
+
+/// One slot: a VFO and a channel position; which one it is on.
+#[derive(Clone, Copy, Debug)]
+pub struct Slot {
+    pub vfo_mode: bool,
+    pub vfo: Freq10,
+    /// The VFO's settings.
+    pub cfg: SlotCfg,
+    /// The VFO's last frequency on each band (VFO-1).
+    pub mem: [Freq10; BANDS.len()],
+    /// The VFO's last mode on each band (VFO-1.1), a nibble each, band 0 lowest; [`MODE_UNSET`] on a band not
+    /// left yet, which comes up in its region default.
+    pub modes: u32,
+    /// The step last used on each band (VFO-1.2), a nibble each, kept until power off.
+    pub steps: u32,
+    pub zone: ZoneId,
+    /// Position in the zone.
+    pub pos: u16,
+    /// A copy of the channel it is on, edits included.
+    pub ch: Option<Channel>,
+    /// The clarifier (VFO-22): a receive offset in 100 Hz, -25 to 25; never saved, gone when the slot is
+    /// tuned again.
+    pub clar: i8,
+}
+
+impl Slot {
+    fn new(f: Freq10) -> Self {
+        let mut mem = [0; BANDS.len()];
+        for (m, b) in mem.iter_mut().zip(&BANDS) {
+            *m = b.start;
+        }
+        let mut cfg = DEFAULT_CHANNEL_CFG;
+        let b = &BANDS[band_near(f)];
+        cfg.mode = b.mode;
+        cfg.narrow = slot::mode_narrow(cfg.mode); // a wide band starts FM, not FM + narrow (VFO-20)
+        cfg.step = b.step;
+        Slot { vfo_mode: true, vfo: f, cfg, mem, modes: MODES_UNSET, steps: MODES_UNSET, zone: 0, pos: 0, ch: None, clar: 0 }
+    }
+
+    /// The mode kept for band `b` (VFO-1.1): an index into [`slot::MODES`], or [`MODE_UNSET`].
+    pub fn kept_mode(&self, b: usize) -> u8 {
+        (self.modes >> (4 * (b % BANDS.len()))) as u8 & 15
+    }
+
+    pub(crate) fn keep_mode(&mut self, b: usize, m: u8) {
+        let sh = 4 * (b % BANDS.len());
+        self.modes = self.modes & !(15 << sh) | (m as u32 & 15) << sh;
+    }
+
+    /// The step kept for band `b` (VFO-1.2): an index into [`slot::STEPS`], or [`MODE_UNSET`].
+    pub fn kept_step(&self, b: usize) -> u8 {
+        (self.steps >> (4 * (b % BANDS.len()))) as u8 & 15
+    }
+
+    pub(crate) fn keep_step(&mut self, b: usize, st: u8) {
+        let sh = 4 * (b % BANDS.len());
+        self.steps = self.steps & !(15 << sh) | (st as u32 & 15) << sh;
+    }
+
+    /// The VFO goes from band `old` to band `new`: keep the mode and step it had on `old`, bring back the ones
+    /// last used on `new` (its region defaults on a first visit); the filter follows the mode.
+    #[inline(never)]
+    pub(crate) fn band_mode_change(&mut self, old: usize, new: usize, region: Option<ferrite_core::txplan::Region>) {
+        self.keep_mode(old, self.cfg.mode);
+        self.keep_step(old, self.cfg.step);
+        let m = self.kept_mode(new);
+        self.cfg.mode = if (m as usize) < slot::MODES.len() { m } else { slot::band_mode(new, region) };
+        self.cfg.narrow = slot::mode_narrow(self.cfg.mode);
+        let st = self.kept_step(new);
+        self.cfg.step = if (st as usize) < slot::STEPS.len() { st } else { slot::band_step(new, region) };
+    }
+
+    pub fn on_channel(&self) -> bool {
+        !self.vfo_mode && self.ch.is_some()
+    }
+
+    pub fn freq(&self) -> Freq10 {
+        match self.ch {
+            Some(c) if !self.vfo_mode => c.rx,
+            _ => self.vfo,
+        }
+    }
+
+    pub fn cfg(&self) -> &SlotCfg {
+        match &self.ch {
+            Some(c) if !self.vfo_mode => &c.cfg,
+            _ => &self.cfg,
+        }
+    }
+
+    fn cfg_mut(&mut self) -> &mut SlotCfg {
+        match &mut self.ch {
+            Some(c) if !self.vfo_mode => &mut c.cfg,
+            _ => &mut self.cfg,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Toast {
+    head: Buf<20>,
+    body: Buf<28>,
+    icon: bool,
+    /// A shortcut's popup in the middle of the screen (HOME-8), not over the hint bar.
+    center: bool,
+    until: u32,
+}
+
+/// What a change replaced, for "* Undo".
+#[derive(Clone, Copy)]
+struct Undo {
+    slot: u8,
+    cfg: SlotCfg,
+    /// The channel's own fields as they were, when the slot is on one (its zone, number, frequency and flags
+    /// are edited too; a name is kept or dropped in the text entry).
+    ch: Option<ChUndo>,
+    home: Option<u16>,
+    watch: u8,
+    bsave: u8,
+    until: u32,
+}
+
+/// A settings-list change, for "* Undo" (MENU-22): the item's path, the way the knob turned, and a hash of the
+/// value it showed before the run of changes. Undo steps the other way until that value shows again: one
+/// record (12 bytes) covers every radio-wide setting without a copy of the settings.
+#[derive(Clone, Copy)]
+pub(crate) struct SetUndo {
+    pub path: [u8; 3],
+    pub len: u8,
+    pub dir: i8,
+    pub was: u32,
+    pub until: u32,
+}
+
+#[derive(Clone, Copy)]
+struct ChUndo {
+    num: u16,
+    /// The end tone and tail byte (decision 86).
+    tones: u8,
+    zone: ZoneId,
+    flags: u8,
+    rx: Freq10,
+}
+
+/// Commands waiting for the Radio task: single commands in [`ferrite_core::cmdq`]'s queue (order kept, a newer
+/// setting replacing a waiting one, MODE-6), and whole slots to send, which are made from the slot when popped. A
+/// slot's frequency and nine settings are ten commands; sending a slot again before it has gone out costs nothing,
+/// so start-up (three slots) and fast channel stepping never overflow the queue.
+struct Outbox {
+    q: ferrite_core::cmdq::CmdRing<32>,
+    /// Slots whose full state is still to send, a bit each.
+    sync: u8,
+    /// The slot being sent and its next item (0 the frequency, then [`slot::params`], then the end tone and tail).
+    cur: u8,
+    step: u8,
+}
+
+impl Outbox {
+    fn push(&mut self, c: RadioCmd) {
+        // Full only if the Radio task stopped taking commands for long: the least important waiting one goes.
+        let _ = self.q.push(c);
+    }
+
+    /// The whole slot goes out (again, from the start if it is being sent).
+    fn sync(&mut self, slot: u8) {
+        self.sync |= 1 << slot;
+        if self.cur == slot {
+            self.step = 0;
+        }
+    }
+
+    fn pop(&mut self) -> Option<RadioCmd> {
+        self.q.pop()
+    }
+}
+
+/// What is on the screen now, so render can skip what hasn't changed.
+#[derive(Clone, Copy)]
+pub(crate) struct Drawn {
+    /// Which screen the content area shows (its variant; a screen whose state changes keeps its page).
+    pub screen: Option<core::mem::Discriminant<Screen>>,
+    pub sbar: Option<ferrite_ui::widgets::StatusBar>,
+    /// One hash per region; 0 = not drawn.
+    pub hash: [u32; REGIONS],
+    /// Each card's meter: lit segments, whether squelch was open, and the held peak marked (0: none).
+    pub meter: [Option<(u8, bool, u8)>; SLOTS],
+    /// Each home card's geometry (slot, place, size, APRS) as last drawn: a change of border colour alone then
+    /// redraws only the border, not the whole card (DISP-25).
+    pub card: [u32; SLOTS],
+    /// Each home card's lines as last drawn (HOME-16): its frequency box, the name over it, the header's head — a
+    /// channel step then repaints the digit that changed, not the boxes.
+    pub lines: [[ferrite_ui::widgets::Line; 3]; SLOTS],
+    /// The scroll cue as last drawn; on the screen while region R_SCROLL says so ([`App::cue`]).
+    pub cue: ferrite_ui::widgets::Cue,
+    /// A popup just went: clear its box and redraw the screen's regions under it.
+    pub popup_gone: bool,
+    /// The quick menu's box just went (HOME-17): its rectangle is drawn again from the screen under it.
+    pub qmenu_gone: bool,
+    /// DISP-31: where a table's rows last ended ([`App::table`]): rows that end higher next time clear what was below.
+    /// Two bytes in the padding before `popup`.
+    pub table_end: i16,
+    /// HOME-8: the shortcut popup on home as last drawn (its text's hash; 0 none): while it is up home waits under
+    /// it, and the popup is drawn again only when its text changes (DISP-25).
+    pub popup: u32,
+}
+
+/// [`App::alert`]'s bits.
+pub(crate) const ALERT_UNREAD: u8 = 1;
+const ALERT_WAIT: u8 = 2;
+
+pub struct App {
+    screen: Screen,
+    slots: [Slot; SLOTS],
+    active: u8,
+    /// The slot the PTT being pressed keys ([`App::ptt_target`]).
+    pub(crate) ptt_slot: u8,
+    /// SIDE1/SIDE2 currently held as PTT (bit 0/1): their key-up must release the synthesized PTT.
+    pub(crate) side_ptt: u8,
+    /// The quick menu (hold \* on home, HOME-17) while it is up.
+    pub(crate) qmenu: Option<screens::qmenu::QuickMenu>,
+    /// HOME-17 (safety): PTT A (bit 0) and PTT B (bit 1) went down while the quick menu was up: dead until let go,
+    /// whether or not the menu is still up ([`screens::qmenu::ptt_bit`]).
+    pub(crate) ptt_block: u8,
+    /// KEY-7.7: PTT B went down while 0 9 1 4 was Off: its release does nothing either, whatever the setting is by
+    /// then.
+    pub(crate) ptt_b_off: bool,
+    /// The theme in use before night red, for the quick menu's PTT B (0 7 1; RAM only). Bit 7 ([`DAY_STEP`]):
+    /// daylight is PTT B's step after night red, so the next press goes back to the theme (HOME-17).
+    pub(crate) day_theme: u8,
+    /// Index into Watch's values: off, A+B, A+B+C.
+    watch: u8,
+    /// The watch set hold 4 turns back on (WATCH-7, HOME-8): the last one that wasn't off.
+    pub(crate) watch_on: u8,
+    /// Battery Save: 0 off, 1-3.
+    bsave: u8,
+    /// The key lock: what it covers (KEY-14), chosen as it locked (KEY-13); `None` unlocked. Not stored (KEY-14.5).
+    pub(crate) lock: Option<settings::Lock>,
+    /// KEY-13: when the lock came on (the time's low 16 bits, bit 0 set; 0 none): for [`TOAST_MS`] after it * and 0
+    /// choose the lock's mode (All, All but PTT) instead of being locked keys; cleared after that
+    /// ([`App::lock_asking`]).
+    lock_ask: u16,
+    /// When the lock last changed either way (ms): one physical hold # bouncing on the way down gave three long
+    /// presses and three "Keypad locked" popups (reported Dec 5, 2026); a repeat within [`LOCK_DEBOUNCE_MS`] of the
+    /// last change is the same hold. `u32::MAX` before the first.
+    lock_at: u32,
+    /// MENU-24: each group's (and third-level list's) last item, a nibble each ([`screens::groups::memo`]), for
+    /// this visit to the menu: going home forgets them, so the menu starts on row 1 again.
+    pub(crate) group_rows: [u8; screens::groups::MEMO_BYTES],
+    inbox: u8,
+    /// 0.9.14-beta10：新短信到了，下一次 tick 在主屏上把详情页摊开。
+    msg_pop: bool,
+    /// DEC-22, INBOX-3.1: unread pages, which count in the mail badge beside the messages ([`App::badge`]).
+    pub(crate) pages_unread: u8,
+    /// DEC-20.1: the pages heard since power-on and the newest one's capcode and time (ms), for C's pager card
+    /// (RAM: the small card is drawn every frame and never reads the store, PWR-26.13).
+    pub(crate) pages_boot: u16,
+    pub(crate) last_page: (u32, u32),
+    /// DEC-24.2: the name of the capcode of [`App::last_page`], empty when it has none.
+    pub(crate) last_page_name: Buf<{ crate::pager::NAME_MAX }>,
+    /// DEC-4.3: the pages shown lately, to hide one sent again: a hash of each (capcode, function and text) and
+    /// when, in seconds (wrapping), oldest replaced first.
+    pub(crate) page_seen: ([u32; crate::pager::SEEN], [u16; crate::pager::SEEN]),
+    /// DEC-20.1: the pages hidden since power-on (DEC-4.2, DEC-4.3), for C's pager card (RAM only).
+    pub(crate) pages_hidden: u16,
+    /// MDC-3 (Orjux, Dec 8 2026): the last MDC1200 PTT-ID heard ([`App::mdc_heard`]) and how many since power-on:
+    /// the settings menu's 最近 MDC row (RAM only; the radio keeps no log).
+    /// The slot that last had a carrier and when: home marks it, so the operator can see which watched channel
+    /// was the last one active (report 15, Dec 10, 2026).
+    pub(crate) last_heard: Option<(u8, u32)>,
+    pub(crate) mdc_last: Option<ferrite_core::mdc::Packet>,
+    pub(crate) mdc_heard: u16,
+    /// The event log's unread entries (INBOX-7): the log's own count, not the mail badge's (INBOX-3.1).
+    pub(crate) log_unread: u8,
+    /// An unread alert (the bar's alert mark); [`ALERT_WAIT`]: one came in while the crossband repeater ran,
+    /// shown as a banner, and its screen opens when the repeater stops (XB-19).
+    alert: u8,
+    /// VOX keyed the active slot and holds it (VOX-13).
+    vox_on: bool,
+    /// Dry TX (TX-48, 0 8 10 4): the PA drive held at 0 on every key-up of a `tx` build. Not a setting: off at
+    /// every power-on and never stored, changed only on the radio's own menu (never by the link or terminal).
+    dry_tx: bool,
+    /// Orjux beta32（12-13）：语音 PTT 是否切到单独发射页。默认 false：留在主页，红框和 TX 字直接出现，
+    /// 红灯不必等发射页整页画完。遥控、DTMF 仍用发射页。测试把它打开以保持原发射页用例。
+    pub(crate) tx_screen: bool,
+    /// BOOT-19: the tool to open once the power-on PIN is right ([`Settings::resume_tool`]'s value), 0 none.
+    resume_due: u8,
+    /// Low Power Mode's flags ([`lpm`]: in it, Auto held off, the side keys' hold), the battery % Auto looks at
+    /// (PWR-24) and when the side keys' hold began.
+    lpm: u8,
+    batt: u8,
+    /// PWR-22.4（Orjux）：最近一次电量电压（mV），电池校准页按 OK 时用它算满电点。
+    pub(crate) batt_mv: u16,
+    /// SBAR-27: the battery colour band with its one-point hysteresis, kept in RAM (0xFF at power-on).
+    pub(crate) batt_band: u8,
+    lpm_at: u32,
+    /// GPS-1.5: 0 6 1's Auto, whether something has the module powered ([`gpsdata::auto_step`]).
+    pub(crate) gps_auto: gpsdata::GpsAuto,
+    /// VOX's flags: [`VOX_REFUSED`], speech refused on an emergency frequency (TX-35: the toast once per burst);
+    /// [`VOX_SENT`] and [`VOX_SCREEN`], whether the screen lets VOX sample as last sent to the Radio task (VOX-3,
+    /// [`App::vox_screen`]). One byte: the App's RAM budget (`ram_is_small`).
+    vox_bits: u8,
+    /// Remote PTT over the link holds the key (LINK-20, [`remote`]); why the last one ended; a VOX or remote PTT
+    /// press is going through the PTT path now (not a person's); the local PTTs held, and those whose press ended
+    /// a remote transmission (dead until let go), bits from [`remote::bit`].
+    pub cable_link: bool,
+    pub(crate) remote: Option<remote::Remote>,
+    pub(crate) remote_ended: Option<remote::RemoteEnd>,
+    /// The PTT release in progress is a cut (LINK-20: a remote key-up lost), sent as [`RadioCmd::TxCut`].
+    pub(crate) tx_cut: bool,
+    /// SAFE-14: the "PTT stuck" popup has shown this power-on.
+    pub(crate) stuck_shown: bool,
+    pub(crate) virtual_ptt: bool,
+    /// CAL-20: About last drew the calibration as "Changed" (OK asks to use it as it is).
+    pub(crate) cal_changed: bool,
+    /// LINK-19: the keys the link holds and its long press ([`remote::RemoteKeys`]); a remote key's input is being
+    /// handled now (it never transmits: [`App::remote_tx_refused`]).
+    pub(crate) rkeys: remote::RemoteKeys,
+    pub(crate) remote_in: bool,
+    /// Refusal beeps sent since power-on (SND-4), wrapping: the refused screen's readback shows it (`beeps=`), as
+    /// the 80 ms beep is too short to catch with `gpio` samples over the link.
+    pub(crate) refusal_beeps: u8,
+    /// TX-30.2: when the timeout's beep is due (0 none): a moment after the unkey, the transmitter off.
+    pub(crate) timeout_beep: u32,
+    /// A hash of the callsign the Radio task has for CW ID ([`App::send_tx_tones`]): [`App::tick`] sends it again
+    /// whenever the setting's differs, whatever changed it (setup's callsign page typed into the setting and sent
+    /// nothing: CW ID kept the old one until a restart, XB-12 on the radio, Oct 15, 2026).
+    pub(crate) cw_sent: u32,
+    /// Who runs the command line now (LINK-34's `CMD` sets it for its line): [`remote::BY_CABLE`], [`remote::BY_BT`],
+    /// else [`remote::BY_TERM`] (the terminal); `xb start` logs it (XB-20.6).
+    pub(crate) cmd_by: u8,
+    /// Redraws that changed something, and when the last was (the link's UI readback: LINK-19).
+    pub(crate) frames: u32,
+    /// TX-12.6 (ferrite#549): a frame was drawn in this key-up on the speaker mic; the screen then stays still
+    /// until the unkey.
+    pub(crate) tx_still: bool,
+    pub(crate) drawn_at: u32,
+    pub(crate) local_ptt: u8,
+    pub(crate) ptt_cut: u8,
+    /// The second of the alert tone's last beep, with the top bit set (SND-6, INBOX-4).
+    alert_beep: u16,
+    toast: Option<Toast>,
+    /// APRS-61: the last packet whose QSY was offered or hinted (a hash), so it is not offered again every tick.
+    qsy_seen: u32,
+    /// A QSY heard while the operator was typing: the offer waits until they leave the editor (Dec 10, 2026).
+    qsy_wait: bool,
+    /// APRS-61: the QSY the confirm offers (kept here so the screen does not grow).
+    pub(crate) qsy_offer: crate::qsy::Qsy,
+    undo: Option<Undo>,
+    /// A radio-wide setting changed in a settings list, for "* Undo" (MENU-22).
+    pub(crate) set_undo: Option<SetUndo>,
+    /// The last settings changed, newest first (MENU-8).
+    recent: [Option<Item>; 3],
+    keys: KeyTracker,
+    now: u32,
+    /// PIN-3: when the wait owed ([`Settings::pin_wait`]) began counting in this power-on (app ms, never 0; 0 not
+    /// yet).
+    pub(crate) pin_wait_at: u32,
+    last_input: u32,
+    /// HOME-13: the last knob step, while home holds its heavier redraws ([`App::knob_busy`]).
+    pub(crate) knob_at: Option<u32>,
+    paused_until: Option<u32>,
+    /// The pause is the one after a transmission (WATCH-16): a key press ends it, a signal on the active slot
+    /// extends it. The # pause (WATCH-6) is neither.
+    tx_pause: bool,
+    /// The last activity for the backlight: keys, PTT, and receive and transmit as 0 7 4 4 says ([`lights`]).
+    seen: u32,
+    /// The last activity of any kind, receive and transmit too, for auto power off ([`lights`]); and the last key
+    /// or knob step, the waking one too, for the keypad light's "on key press" (DISP-22).
+    awake: u32,
+    pressed: u32,
+    /// The last link frame of a big transfer, for the LED's transfer flash (DISP-30, [`lights`]).
+    xfer: u32,
+    /// UPD-16.2: the SPI part being written and how many (`DATA_WRITE` `PART`); (0, 0) before any.
+    pub(crate) update_part: (u8, u8),
+    /// UPD-16.2: the last raw request was the read-back (`DATA_READ` CRC), not a write.
+    pub(crate) update_checking: bool,
+    /// [`lights`]'s flags: dark, warned of auto off, power off wanted, the waking key swallowed, a transfer seen.
+    lit: u8,
+    /// The APRS settings from the APRS store ([`aprs`]), and whether they were loaded and need writing back.
+    aprs: aprs::AprsCfg,
+    aprs_st: u8,
+    /// APRS-29.2: 0 5 6 1's mode before Tracker started its own beacons (it was off or manual), put back when 0 5 3
+    /// leaves Tracker unless 0 5 6 1 changed meanwhile, so stepping through Tracker to On leaves no beacons behind.
+    tracker_was: Option<u8>,
+    /// DEC-20: the 0 5 3 value Pager replaced when 0 4 2 2 turned it on (RAM only: Off after a restart).
+    pager_was: Option<u8>,
+    /// MODE-5.1: # paused home's scope strip (single + scope), so the watch and APRS have the receiver (RAM only).
+    pub(crate) strip_paused: bool,
+    /// Reports 11/18 (Dec 10 2026): the strip is giving the chip back to a watched slot this moment. Single + scope
+    /// sweeps on the active slot's chip, and the radio has two: a watched slot on the same band would never get a
+    /// turn while it sweeps (C heard nothing; APRS was deaf). While one shares that band the strip runs a share of
+    /// the time and yields the rest, as stock's scope pauses on a signal.
+    pub(crate) strip_yield: bool,
+    /// The armed reset's # was held 3 s ([`screens::confirm`]): done at the next tick, which has the store.
+    want_reset: bool,
+    /// A clock set by hand (GPS-23), UTC seconds, for the clock's owner to take ([`App::take_clock_set`]).
+    clock_set: Option<u32>,
+    /// From the last snapshot: slots receiving, scanning, skipped by the relay rule.
+    rx_mask: u8,
+    scan_mask: u8,
+    /// UPD-16: the finish-the-update page has been shown this power-on (BACK leaves it for good).
+    update_told: bool,
+    /// SETUP-8/TX-2: the Extend TX warning's page (0-6) and when the page opened (app ms; 0 none).
+    pub(crate) extend_page: u8,
+    pub(crate) extend_since: u32,
+    /// SCAN-6: each slot's scan's last hit (0 none), for Return to "Last hit".
+    pub(crate) last_hit: [Freq10; SLOTS],
+    /// SCAN-27: a range preset scan waiting for its skips to reach the Radio task, a few each tick (the command queue
+    /// holds 32): the slot, the preset, the next skip to send, the resume code.
+    pub(crate) range_feed: Option<(u8, u8, u8, u8)>,
+    /// SCAN-17: the slot scanning a range preset and the preset, while the scan runs (# adds a hit to its skips).
+    pub(crate) range_scan: Option<(u8, u8)>,
+    relay_mask: u8,
+    /// The tone hint per slot (TSRCH-13, TSRCH-16): the tone word the Radio task heard, kept from the last tick
+    /// for the quick settings' Tones row.
+    pub(crate) heard: [u16; SLOTS],
+    /// PWR-24.8: the active slot's last reception: (slot, opened, closed (0 while open or never), peak dBm). RAM
+    /// only; Low Power Mode's home shows it.
+    pub(crate) last_rx: (u8, u32, u32, i16),
+    /// Where each scanning slot is stopped on a hit (held there, through the resume wait); 0 when it isn't, or
+    /// only passing a busy step. PTT transmits there (SCAN-19).
+    scan_hit: [Freq10; SLOTS],
+    /// Slots with monitor latched (SIDE1 tap): MON on the card.
+    pub(crate) monitor: u8,
+    /// SQL-9.1: the slot (plus 1; 0 none) whose squelch SIDE1 held alone opened, closed when SIDE1 is let go.
+    pub(crate) mon_held: u8,
+    /// Quick mute (\* on home, HOME-15): slots received but never heard, a bit per slot. RAM only.
+    pub(crate) mute: u8,
+    /// Slots turned off (\* \* on home, HOME-15.1): not received or watched, a bit per slot. Never with a mute bit.
+    /// RAM only, as the mute.
+    pub(crate) off: u8,
+    /// HOME-15.1: when \* last muted a slot (`now` as u16, low bit set; 0 none): a second \* within
+    /// a second (`STAR_OFF_MS` in home.rs) turns it off instead of unmuting.
+    pub(crate) star_at: u16,
+    out: Outbox,
+    /// The channel write for the store's owner ([`App::pop_write`]): one, as every input makes at most one and
+    /// the owner drains after every input.
+    write: Option<ChanWrite>,
+    /// The text being typed (A7): a channel name, a callsign; shared by the text entry and the forms that
+    /// open it, as only one text is edited at a time.
+    /// The text entry's buffer: 40 bytes so the pager's page body (13 汉字) fits, names are shorter.
+    text: Buf<40>,
+    /// The contact whose name is being typed (APRS-37), between its callsign's entry and its name's.
+    contact_call: Buf<10>,
+    /// Where BACK returns from screens opened with [`App::open`], newest last (MENU-24).
+    back: [Option<Screen>; BACK_DEPTH],
+    pub(crate) drawn: Drawn,
+    /// The zones page's Nearby row (CHAN-29): the nearest positioned channel, found again only when the fix moved
+    /// about 100 m or the channels changed. 12 bytes.
+    pub(crate) near: screens::zones::NearCache,
+    /// The S-meter's held peak ([`screens::home::MeterPeak`]).
+    meter_peak: screens::home::MeterPeak,
+    /// The Nearby view's rows (CHAN-15).
+    pub(crate) near_list: screens::zones::NearList,
+    /// The channel browser's header count and what it was counted for (0: none yet).
+    pub(crate) view_count: (u32, u16),
+    /// The browser picker's band view counts and the records' version they were counted for (0: none yet).
+    pub(crate) band_counts: (u32, [u16; 5]),
+    /// The Local zone (CHAN-34): its channels, nearest first, found again only when the position moved about 1 km,
+    /// the channels or the range changed. 112 bytes.
+    pub(crate) local: local::Local,
+    /// Radio activity: transmit, the exclusive modes, scan hits, region ([`screens::activity`]).
+    pub(crate) radio: screens::activity::RadioUi,
+    /// Radio-wide settings: not the App's, only borrowed ([`settings`]).
+    set: &'static mut Settings,
+    /// The last alert, for the alert screen (WX-5): kept outside the App too, as it outlives the screen.
+    pub(crate) alert_info: &'static mut AlertInfo,
+    /// The user's answer to a link write approval, for the Link task.
+    link_answer: Option<screens::link::LinkAnswer>,
+    /// Satellite mode (chapter 28a): the platform's satellites and passes, and the App's own few bytes.
+    satd: Option<&'static mut dyn ferrite_core::sat::data::SatData>,
+    pub(crate) sat: sat::SatUi,
+    /// Orjux（12-14）：闹钟响过的那一分钟（0xFFFF 还没响过），见 `clock_alarm_tick`。
+    alarm_done: u16,
+    /// SSTV (chapter 27a): the screen's state and a picture coming in or going out.
+    pub sstv: sstv::SstvState,
+    /// Report 2b: a page waiting for the transmit task.
+    pub pager: screens::pagersend::Pager,
+    /// 寻狐测向的 RSSI 历史（2048 次采样内的 224 列）。
+    pub fox: screens::fox::FoxState,
+    /// FM automatic scan (BCR-34): the stations found, kept here rather than in the screen state.
+    pub(crate) fm_found: screens::fm_scan::Found,
+}
+
+/// Screens remembered for BACK: menu, group, item and one more.
+pub(crate) const BACK_DEPTH: usize = 4;
+
+/// [`Outbox::cur`] with no slot being sent.
+const NO_SLOT: u8 = 0xFF;
+
+impl App {
+    /// 按设置重取界面语言（开机时由 [`App::new`] 调用；改设置后重启生效）。
+    /// 测试用：直接设定语言位并生效。
+    pub fn set_english_ui(&mut self, on: bool) {
+        self.set.spare_temp = (self.set.spare_temp & !1) | on as u8;
+        self.apply_language();
+    }
+
+    /// 测试用：换主题，逼整屏重绘。
+    pub fn test_cycle_theme(&mut self) {
+        let t = ferrite_ui::theme::get();
+        ferrite_ui::theme::set((t + 1) % 4);
+    }
+
+    pub fn apply_language(&self) {
+        ferrite_ui::zhlive::set_english(self.set.spare_temp & 1 == 1);
+    }
+
+    /// Three slots: A on 146.520, B on 443.475, C on 118.950 (the look review's sample), all VFO. The settings
+    /// (stored, or [`Settings::DEFAULT`] on a first boot) and the last alert record ([`AlertInfo::NONE`]) are
+    /// the caller's, borrowed for the App's lifetime: the App holds only UI state.
+    pub fn new(set: &'static mut Settings, alert: &'static mut AlertInfo) -> Self {
+        // 界面语言在启动时生效（改设置后提示重启）
+        ferrite_ui::zhlive::set_english(set.spare_temp & 1 == 1);
+        // 0.9.11-beta2: 只清“升级前遗留的、没走过七页警告的”扩展发射；用户自己开过的（extend_warned）
+        // 跨重启保留，不再每次开机清零。
+        if set.extend_tx && !set.extend_warned {
+            set.extend_tx = false;
+        }
+        let mut app = App {
+            screen: Screen::Home,
+            slots: [Slot::new(mhz(146) + 52_000), Slot::new(mhz(443) + 47_500), Slot::new(mhz(118) + 95_000)],
+            active: 0,
+            ptt_slot: 0,
+            side_ptt: 0,
+            qmenu: None,
+            ptt_block: 0,
+            ptt_b_off: false,
+            day_theme: 0,
+            watch: 1,
+            watch_on: 1,
+            bsave: 1,
+            lock: None,
+            lock_ask: 0,
+            lock_at: u32::MAX,
+            group_rows: [0; screens::groups::MEMO_BYTES],
+            inbox: 0,
+            msg_pop: false,
+            pages_unread: 0,
+            pages_boot: 0,
+            last_heard: None,
+            mdc_last: None,
+            mdc_heard: 0,
+            last_page: (0, 0),
+            last_page_name: Buf::new(),
+            page_seen: ([0; crate::pager::SEEN], [0; crate::pager::SEEN]),
+            pages_hidden: 0,
+            log_unread: 0,
+            alert: 0,
+            vox_on: false,
+            dry_tx: false,
+            tx_screen: false,
+            resume_due: 0,
+            lpm: 0,
+            batt: lpm::BATT_UNKNOWN,
+            batt_mv: 0,
+            batt_band: 0xFF,
+            lpm_at: 0,
+            gps_auto: gpsdata::GpsAuto::new(),
+            vox_bits: 0,
+            cable_link: false,
+            remote: None,
+            remote_ended: None,
+            tx_cut: false,
+            stuck_shown: false,
+            virtual_ptt: false,
+            cal_changed: false,
+            rkeys: remote::RemoteKeys::default(),
+            remote_in: false,
+            refusal_beeps: 0,
+            timeout_beep: 0,
+            cw_sent: 0,
+            cmd_by: remote::BY_TERM,
+            frames: 0,
+            tx_still: false,
+            drawn_at: 0,
+            local_ptt: 0,
+            ptt_cut: 0,
+            alert_beep: 0,
+            toast: None,
+            qsy_seen: 0,
+            qsy_wait: false,
+            qsy_offer: crate::qsy::Qsy::default(),
+            undo: None,
+            set_undo: None,
+            recent: [None; 3],
+            keys: KeyTracker::new(),
+            now: 0,
+            pin_wait_at: 0,
+            last_input: 0,
+            knob_at: None,
+            paused_until: None,
+            tx_pause: false,
+            seen: 0,
+            awake: 0,
+            pressed: 0,
+            xfer: 0,
+            update_part: (0, 0),
+            update_checking: false,
+            extend_page: 0,
+            extend_since: 0,
+            lit: 0,
+            aprs: aprs::AprsCfg::DEFAULT,
+            aprs_st: 0,
+            tracker_was: None,
+            pager_was: None,
+            strip_paused: false,
+            strip_yield: false,
+            want_reset: false,
+            clock_set: None,
+            rx_mask: 0,
+            scan_mask: 0,
+            update_told: false,
+            last_hit: [0; SLOTS],
+            range_feed: None,
+            range_scan: None,
+            relay_mask: 0,
+            scan_hit: [0; SLOTS],
+            heard: [0; SLOTS],
+            last_rx: (0xFF, 0, 0, i16::MIN),
+            monitor: 0,
+            mon_held: 0,
+            mute: ((set.aprs_mode && set.aprs_mute || set.pocsag_on) as u8) << aprs::APRS_SLOT, // APRS-15.2: muted at power on in APRS/pager mode
+            off: 0,
+            star_at: 0,
+            out: Outbox { q: ferrite_core::cmdq::CmdRing::new(), sync: 0, cur: NO_SLOT, step: 0 },
+            write: None,
+            text: Buf::new(),
+            contact_call: Buf::new(),
+            back: [None; BACK_DEPTH],
+            near: screens::zones::NearCache::NONE,
+            meter_peak: screens::home::MeterPeak::NONE,
+            near_list: screens::zones::NearList::NONE,
+            view_count: (0, 0),
+            band_counts: (0, [0; 5]),
+            local: local::Local::OFF,
+            drawn: Drawn { screen: None, sbar: None, hash: [0; REGIONS], meter: [None; SLOTS], card: [0; SLOTS], lines: [[ferrite_ui::widgets::Line::NONE; 3]; SLOTS], cue: ferrite_ui::widgets::Cue { y: 0, h: 0, ty: 0, th: 0 }, popup_gone: false, qmenu_gone: false, table_end: 0, popup: 0 },
+            radio: screens::activity::RadioUi::new(),
+            set,
+            alert_info: alert,
+            link_answer: None,
+            satd: None,
+            sat: sat::SatUi::new(),
+            alarm_done: 0xFFFF,
+            sstv: sstv::SstvState::default(),
+            pager: screens::pagersend::Pager::default(),
+            fox: screens::fox::FoxState::default(),
+            fm_found: screens::fm_scan::Found::NONE,
+        };
+        // Orjux (Dec 22 2026): restore the pager body typed before power-off (saved with the settings).
+        {
+            let mut pager = screens::pagersend::Pager::default();
+            let bytes = app.set.pager_text.as_bytes();
+            let n = bytes.len().min(pager.text.len());
+            pager.text[..n].copy_from_slice(&bytes[..n]);
+            pager.n = n as u8;
+            app.pager = pager;
+        }
+        app.region_steps(); // VFO-18: the region's step on 2 m and 1.25 m (saved slots bring their own)
+        // Orjux (Dec 23 2026): the power-on mute mask (APRS / pager keep C muted) goes to the Radio task BEFORE
+        // Active/Watch, so its user_mute starts in step with the UI even when no saved state exists and
+        // restore_state() returns early ("界面静音却仍出声").
+        if app.mute != 0 {
+            app.out.push(RadioCmd::Mute(app.mute));
+        }
+        for s in 0..SLOTS as u8 {
+            app.send_slot(s);
+        }
+        app.out.push(RadioCmd::Active(0));
+        app.out.push(RadioCmd::Watch(app.watch_mask()));
+        app.send_radio_settings();
+        app.out.push(RadioCmd::BatterySave(level(app.bsave)));
+        app
+    }
+
+    pub fn screen(&self) -> Screen {
+        self.screen
+    }
+
+    /// The page the content area shows, as a hash that changes when a screen turns its page (HF's loading page,
+    /// setup): the simulator's flicker survey counts that as a change of screen, not a live update (DISP-25).
+    pub fn page_shown(&self) -> u32 {
+        self.drawn.hash[screens::shared::R_PAGE]
+    }
+
+    pub fn active(&self) -> u8 {
+        self.active
+    }
+
+    pub fn slot(&self, i: u8) -> &Slot {
+        &self.slots[i as usize % SLOTS]
+    }
+
+    /// A toast is showing.
+    pub fn toast_up(&self) -> bool {
+        self.toast.is_some()
+    }
+
+    pub fn locked(&self) -> bool {
+        self.lock.is_some()
+    }
+
+    /// What the lock covers while locked (KEY-14), else `None`.
+    pub fn lock_mode(&self) -> Option<settings::Lock> {
+        self.lock
+    }
+
+    /// Locks the keys in Keypad mode (KEY-13; auto lock, KEY-20); `ask` keeps * and 0 for choosing a wider mode for
+    /// the popup's time.
+    pub(crate) fn lock_keys(&mut self, ask: bool) {
+        self.lock = Some(settings::Lock::Keypad);
+        self.lock_at = self.now;
+        self.lock_ask = if ask { self.now as u16 | 1 } else { 0 };
+    }
+
+    /// For the lock popup's time * and 0 choose the lock's mode (KEY-13).
+    fn lock_asking(&self) -> bool {
+        self.lock_ask != 0 && ((self.now as u16).wrapping_sub(self.lock_ask & !1) as u32) < TOAST_MS
+    }
+
+    /// Unlocks the keys (KEY-13, KEY-16).
+    pub(crate) fn unlock(&mut self) {
+        self.lock = None;
+        self.lock_ask = 0;
+        self.lock_at = self.now;
+    }
+
+    /// Off, A+B, A+B+C.
+    pub fn watch(&self) -> u8 {
+        self.watch
+    }
+
+    /// The next command for the Radio task: single commands first, then whole slots, made from the slot now
+    /// (so they always carry its latest state).
+    pub fn pop_cmd(&mut self) -> Option<RadioCmd> {
+        if let Some(c) = self.out.pop() {
+            return Some(c);
+        }
+        if self.out.sync == 0 {
+            return None;
+        }
+        if self.out.cur == NO_SLOT {
+            (self.out.cur, self.out.step) = (self.out.sync.trailing_zeros() as u8, 0);
+        }
+        let slot = self.out.cur;
+        let c = self.slot_step(slot, self.out.step);
+        self.out.step += 1;
+        if self.out.step as usize > slot::params(&DEFAULT_CFG).len() + 3 {
+            self.out.sync &= !(1 << slot);
+            self.out.cur = NO_SLOT;
+        }
+        Some(c)
+    }
+
+    /// Step `step` of slot `slot`'s whole sync ([`App::pop_cmd`]): its retune, then its settings, then its end tone,
+    /// tail and receive-only flag.
+    fn slot_step(&self, slot: u8, step: u8) -> RadioCmd {
+        match step {
+            // VFO-7: reverse listens on the input (the TX side), so the receiver is tuned there
+            0 => RadioCmd::TuneSlot { slot, freq: self.tuned_cfg(slot).rx_of(self.tuned_freq(slot)) },
+            // After the slot's settings: its end tone and tail (the channel's over the radio's), and whether its
+            // channel is receive-only (CHAN-4, for the Radio task's own refusal: TX audit F11).
+            k if k as usize > slot::params(&DEFAULT_CFG).len() => {
+                let (end, tail) = self.slot_tones(slot);
+                match k as usize - slot::params(&DEFAULT_CFG).len() {
+                    1 => RadioCmd::SlotParam { slot, param: Param::EndTone, value: end as i32 },
+                    2 => RadioCmd::SlotParam { slot, param: Param::Tail, value: tail as i32 },
+                    _ => RadioCmd::SlotParam { slot, param: Param::RxOnly, value: self.rx_only(slot) as i32 },
+                }
+            }
+            k => {
+                let (param, value) = slot::params(&self.tuned_cfg(slot))[k as usize - 1];
+                let value = if param == Param::Squelch { self.sq_level(slot) as i32 } else { value };
+                RadioCmd::SlotParam { slot, param, value }
+            }
+        }
+    }
+
+    /// SCAN-27: slot `slot`'s whole sync queued now, ahead of the commands that follow, instead of after them: its
+    /// retune stops a scan in the Radio task, so a scan started after this runs.
+    pub(crate) fn sync_now(&mut self, slot: u8) {
+        if self.out.sync & 1 << slot == 0 {
+            return;
+        }
+        for step in 0..=slot::params(&DEFAULT_CFG).len() as u8 + 3 {
+            let c = self.slot_step(slot, step);
+            self.out.push(c);
+        }
+        self.out.sync &= !(1 << slot);
+        if self.out.cur == slot {
+            self.out.cur = NO_SLOT;
+        }
+    }
+
+    /// The next channel write for the store's owner (the Storage task; the simulator's store). Drained, like
+    /// [`App::pop_cmd`], after every input.
+    pub fn pop_write(&mut self) -> Option<ChanWrite> {
+        self.write.take()
+    }
+
+    /// CHAN-38: a write the store's queue had no room for, back in front to go on the next pass (a later write of the
+    /// same channel still replaces it).
+    pub fn keep_write(&mut self, w: ChanWrite) {
+        if self.write.is_none() {
+            self.write = Some(w);
+        }
+    }
+
+    /// Queues a write; a later write of the same channel replaces it (keeping where it came from).
+    pub(crate) fn write(&mut self, w: ChanWrite) {
+        if let (Some(ChanWrite::Put { ch: c, from: f }), ChanWrite::Put { ch, from }) = (self.write, w) {
+            if c.num == ch.num || Some(c.num) == from {
+                self.write = Some(ChanWrite::Put { ch, from: f.or(from).filter(|&n| n != ch.num) });
+                return;
+            }
+        }
+        debug_assert!(self.write.is_none(), "one channel write per input: {:?} then {:?}", self.write, w);
+        self.write = Some(w);
+    }
+
+    /// A channel changed outside the radio's own editor (the terminal: TERM-9): saved as an edit there is, and
+    /// every slot on it follows at once.
+    pub(crate) fn put_channel(&mut self, c: chan::Channel) {
+        self.put_channel_as(c, ChanWrite::Put { ch: c, from: None });
+    }
+
+    /// [`App::put_channel`] with its position set or cleared (the terminal's `ch N pos=`, CHAN-2).
+    pub(crate) fn put_channel_pos(&mut self, c: chan::Channel, pos: Option<data::Pos>) {
+        self.put_channel_as(c, ChanWrite::PutPos { ch: c, pos });
+    }
+
+    /// LINK-41.1: [`App::put_channel`] for a link's `WRITE_MANY`: straight into the store's queue when it takes it.
+    pub(crate) fn put_channel_queued(&mut self, c: chan::Channel, st: &impl chan::ChannelStore) {
+        if st.queue_write(ChanWrite::Put { ch: c, from: None }) {
+            self.channel_put(c);
+        } else {
+            self.put_channel(c);
+        }
+    }
+
+    /// LINK-53: a channel's position set or cleared from the link: into the store's queue when it takes it.
+    pub(crate) fn put_pos_queued(&mut self, num: u16, pos: Option<data::Pos>, st: &impl chan::ChannelStore) {
+        let w = ChanWrite::Pos { num, pos };
+        if !st.queue_write(w) {
+            self.write(w);
+        }
+    }
+
+    fn put_channel_as(&mut self, c: chan::Channel, w: ChanWrite) {
+        self.write(w);
+        self.channel_put(c);
+    }
+
+    /// Slots on a channel just written take its new settings.
+    fn channel_put(&mut self, c: chan::Channel) {
+        for i in 0..SLOTS {
+            let s = &mut self.slots[i];
+            if s.ch.is_some_and(|o| o.num == c.num) {
+                let moved = s.ch.is_some_and(|o| o.rx != c.rx || o.cfg != c.cfg);
+                (s.ch, s.zone) = (Some(c), c.zone);
+                if moved && s.on_channel() {
+                    self.send_slot(i as u8);
+                }
+            }
+        }
+    }
+
+    /// A channel given another number by the terminal (TERM-14): the record moves, and slots on it and the home
+    /// channel go with it (CHAN-18), as the radio's editor does (EDIT-5).
+    #[cfg_attr(not(feature = "vt100"), allow(dead_code))] // the terminal pages' renumbering
+    pub(crate) fn renumber_channel(&mut self, c: chan::Channel, to: u16) {
+        let n = chan::Channel { num: to, ..c };
+        self.write(ChanWrite::Put { ch: n, from: Some(c.num) });
+        for s in self.slots.iter_mut() {
+            if s.ch.is_some_and(|o| o.num == c.num) {
+                s.ch = Some(n);
+            }
+        }
+        if self.set.home_ch == Some(c.num) {
+            self.set.home_ch = Some(to);
+        }
+    }
+
+    /// A channel write is waiting for [`App::pop_write`] (the terminal runs its next line only after it).
+    pub fn write_pending(&self) -> bool {
+        self.write.is_some()
+    }
+
+    /// Deletes a channel (CHAN-13): slots on it go to VFO, and it stops being the home channel (CHAN-18).
+    pub(crate) fn delete_channel(&mut self, num: u16, store: &impl chan::ChannelStore) {
+        if !store.data().request(data::Op::DeleteChannel(num)) {
+            self.write(ChanWrite::Delete(num)); // a store whose records have no Data owner yet
+        }
+        self.channel_gone(num);
+    }
+
+    /// LINK-41.2: [`App::delete_channel`] for a link's `WRITE_MANY`: straight into the store's queue, so deletes
+    /// in one sector share its rewrite (decision 227).
+    pub(crate) fn delete_channel_queued(&mut self, num: u16, store: &impl chan::ChannelStore) {
+        if store.queue_write(ChanWrite::Delete(num)) {
+            self.channel_gone(num);
+        } else {
+            self.delete_channel(num, store);
+        }
+    }
+
+    /// Slots on a deleted channel go to VFO, and it stops being the home channel (CHAN-13, CHAN-18).
+    fn channel_gone(&mut self, num: u16) {
+        for s in 0..SLOTS {
+            if self.slots[s].ch.is_some_and(|c| c.num == num) {
+                let sl = &mut self.slots[s];
+                (sl.ch, sl.vfo_mode) = (None, true);
+                self.send_slot(s as u8);
+            }
+        }
+        if self.set.home_ch == Some(num) {
+            self.set.home_ch = None;
+        }
+    }
+
+    /// CHAN-12.1: zone `z` was deleted (on the radio or over the link): the slots in it, and their copies of its
+    /// channels, are in no zone now, so a later edit of the channel doesn't write the old zone back.
+    pub(crate) fn zone_deleted(&mut self, z: ZoneId) {
+        for s in self.slots.iter_mut().filter(|s| s.zone == z) {
+            s.zone = chan::NO_ZONE;
+            if let Some(c) = &mut s.ch {
+                c.zone = chan::NO_ZONE;
+            }
+        }
+    }
+
+    /// Deletes every channel (the reset's second step, PIN-6; the terminal's `clear channels`): every slot to VFO.
+    pub(crate) fn erase_channels(&mut self) {
+        self.write(ChanWrite::EraseAll);
+        for s in self.slots.iter_mut() {
+            (s.ch, s.vfo_mode, s.zone, s.pos) = (None, true, 0, 0);
+        }
+        for s in 0..SLOTS as u8 {
+            self.send_slot(s);
+        }
+        self.set.home_ch = None;
+    }
+
+    /// The channel the active slot is on was changed (a setting, its zone, number, name): save it (EDIT-4).
+    pub(crate) fn save_channel(&mut self, slot: u8, from: Option<u16>) {
+        if let Some(ch) = self.slots[slot as usize].ch.filter(|_| self.slots[slot as usize].on_channel()) {
+            self.write(ChanWrite::Put { ch, from });
+        }
+    }
+
+    /// SCAN-19: PTT on a scanning slot ends the scan; stopped on a hit, the slot moves there (its channel, or its
+    /// VFO), so the transmission goes out on the hit; otherwise on the frequency the scan started from.
+    /// The slot a PTT keys: PTT 1 keys slot A, PTT 2 slot B, side key 1 slot C, whatever the active slot is.
+    /// The side connector's PTT still keys the active slot.
+    /// 测试/模拟器用：设一格映射。`idx` 0..10 长按数字，10/11 侧键。
+    pub fn keymap_set(&mut self, idx: usize, id: u8) {
+        if let Some(k) = self.set.keymap.get_mut(idx) {
+            *k = id;
+        }
+    }
+
+    /// 测试/模拟器用：整张映射回到默认。
+    pub fn keymap_reset(&mut self) {
+        self.set.keymap = [0; 14];
+    }
+
+    /// 侧键短按的映射（0 = 出厂默认）：`keymap[10]` SIDE1，`keymap[11]` SIDE2。
+    pub(crate) fn side_map(&self, n: u8) -> u8 {
+        self.set.keymap.get(10 + (n.clamp(1, 2) as usize - 1)).copied().unwrap_or(0)
+    }
+
+    /// 侧键长按的映射：`keymap[12]` SIDE1，`keymap[13]` SIDE2。
+    pub(crate) fn side_hold_map(&self, n: u8) -> u8 {
+        self.set.keymap.get(12 + (n.clamp(1, 2) as usize - 1)).copied().unwrap_or(0)
+    }
+
+    /// 这个侧键是不是“发射”：短按或长按任一处选了它，按下就是发射（按住即发，没有单按/长按之分）。
+    fn side_keys_ptt(&self, n: u8) -> bool {
+        keymap::is_ptt(self.side_map(n)) || keymap::is_ptt(self.side_hold_map(n))
+    }
+
+    /// HF-12: on the HF screen SIDE1 is the band key, whatever the keymap says elsewhere. The screen shows that
+    /// in its key grid, so a side key mapped to transmit must not turn it into a PTT here (reported Dec 6, 2026).
+    fn hf_owns_side1(&self) -> bool {
+        matches!(self.screen, Screen::Hf(_))
+    }
+
+    /// HF-12 (反馈 2026-12-27): on the HF screen SIDE2 short press steps the mode, even when the keymap sends
+    /// SIDE2 elsewhere (e.g. "HF mode" / "radio"): pressing it here must not reopen HF mode instead of switching.
+    fn hf_owns_side2_short(&self) -> bool {
+        matches!(self.screen, Screen::Hf(_))
+    }
+
+    pub(crate) fn ptt_target(&self, k: u8) -> u8 {
+        match k {
+            ferrite_core::keys::PTT_A => 0,
+            ferrite_core::keys::PTT_B | ferrite_core::keys::PTT_SIDE2 => 1,
+            ferrite_core::keys::PTT_SIDE1 => 2,
+            _ => self.active,
+        }
+    }
+
+    fn scan_ptt(&mut self, slot: u8, store: &impl ChannelStore) {
+        if self.scan_mask & 1 << slot == 0 {
+            return;
+        }
+        self.out.push(RadioCmd::Scan { slot, on: false });
+        self.scan_mask &= !(1 << slot);
+        let f = core::mem::take(&mut self.scan_hit[slot as usize]);
+        self.scan_move(slot, f, store);
+        self.send_slot(slot); // SCAN-6 (ferrite#213): the receiver back from the scan's last step
+    }
+
+    /// SCAN-6: SIDE2 stops a scan; with Return to "Last hit" (0 1 6 4) the slot moves to the scan's last hit,
+    /// as a PTT on a hit does (SCAN-19); else it stays where the scan started. Either way the slot is sent again:
+    /// the Radio task's receiver is still on the scan's last step, which the slot doesn't show (ferrite#213).
+    pub(crate) fn stop_scan(&mut self, slot: u8, store: &impl ChannelStore) {
+        self.out.push(RadioCmd::Scan { slot, on: false });
+        self.range_feed = self.range_feed.filter(|f| f.0 != slot); // SCAN-27: a preset scan not started yet
+        self.range_scan = self.range_scan.filter(|r| r.0 != slot); // SCAN-17: its skips go to no preset now
+        let f = core::mem::take(&mut self.last_hit[slot as usize % SLOTS]);
+        if self.set.scan_return_hit {
+            self.scan_move(slot, f, store);
+        }
+        self.send_slot(slot);
+    }
+
+    /// The slot to a scan's hit `f` (none: 0): its channel on a channel scan, else its VFO.
+    fn scan_move(&mut self, slot: u8, f: Freq10, store: &impl ChannelStore) {
+        let s = self.slots[slot as usize];
+        if f == 0 || s.on_channel() && s.ch.is_some_and(|c| c.rx == f) {
+            return;
+        }
+        if s.on_channel() {
+            if let Some((z, pos)) = self.scan_chan(slot, f, store) {
+                self.set_channel(slot, z, pos, store);
+            }
+            return;
+        }
+        let from = core::mem::replace(&mut self.slots[slot as usize].vfo, f);
+        self.hf_starts_low(slot, from); // TX-36
+        self.send_slot(slot);
+    }
+
+    /// A channel scan's channel on `f` as (zone, position): the slot's zone first, then the zones added to the
+    /// scan (SCAN-3).
+    pub(crate) fn scan_chan(&self, slot: u8, f: Freq10, store: &impl ChannelStore) -> Option<(ZoneId, u16)> {
+        let s = self.slots[slot as usize % SLOTS];
+        let zones = core::iter::once(s.zone).chain((0..10 as ZoneId).filter(|z| self.radio.zones & 1 << z != 0));
+        for z in zones {
+            if let Some(pos) = (0..self.zlen(store, z)).find(|&i| self.zat(store, z, i).is_some_and(|c| c.rx == f)) {
+                return Some((z, pos));
+            }
+        }
+        None
+    }
+
+    /// Put a slot on a channel (setup, or the simulator's sample): channel mode at that zone position.
+    pub fn set_channel(&mut self, slot: u8, zone: ZoneId, pos: u16, store: &impl ChannelStore) {
+        match self.zat(store, zone, pos) {
+            Some(c) if c.hf_mode_only() => screens::hf::recall(self, &c), // CHAN-26: HF mode's, not a slot's
+            Some(c) => {
+                let s = &mut self.slots[slot as usize % SLOTS];
+                (s.zone, s.pos, s.ch, s.vfo_mode) = (zone, pos, Some(c), false);
+                self.send_slot(slot);
+            }
+            None => {}
+        }
+    }
+
+    /// Watch: 0 off, 1 A+B, 2 A+B+C (setup, or the simulator's sample).
+    pub fn set_watch(&mut self, v: u8) {
+        self.put_watch(v % 3);
+    }
+
+    /// Watch to v (0-2), told to the Radio task; a set that isn't off is the one hold 4 turns back on (WATCH-7).
+    fn put_watch(&mut self, v: u8) {
+        self.watch = v;
+        if v != 0 {
+            self.watch_on = v;
+        }
+        self.out.push(RadioCmd::Watch(self.watch_mask()));
+    }
+
+    /// A slot's VFO settings (setup, or the simulator's sample).
+    pub fn set_vfo_cfg(&mut self, slot: u8, cfg: SlotCfg) {
+        self.slots[slot as usize % SLOTS].cfg = cfg;
+        self.send_slot(slot % SLOTS as u8);
+    }
+
+    /// Everything is drawn again on the next render.
+    pub fn redraw_all(&mut self) {
+        self.drawn.screen = None;
+        self.drawn.sbar = None;
+    }
+
+    /// The clock set by hand at 0 6 6 (GPS-23): UTC seconds for the clock's owner (the GPS loop on the radio,
+    /// the simulator) to take; GPS time takes over again when a fix comes, while 0 6 6 says "GPS" (GPS-7).
+    pub(crate) fn set_clock_by_hand(&mut self, utc: u32) {
+        self.clock_set = Some(utc);
+    }
+
+    /// A clock set by hand since the last call ([`App::set_clock_by_hand`]).
+    pub fn take_clock_set(&mut self) -> Option<u32> {
+        self.clock_set.take()
+    }
+
+    /// The mail badge's count (INBOX-3.1): unread messages to us and unread pages (DEC-22).
+    pub fn badge(&self) -> u8 {
+        self.inbox.saturating_add(self.pages_unread)
+    }
+
+    /// The unread pages at power on (DEC-22), after [`App::set_inbox`].
+    pub fn set_pages_unread(&mut self, n: u16) {
+        self.pages_unread = n.min(255) as u8;
+    }
+
+    /// An event read (INBOX-7): the log's count, and the badge's when it was a page (DEC-22).
+    pub(crate) fn event_read(&mut self, e: &crate::data::Event) {
+        if e.unread {
+            self.log_unread = self.log_unread.saturating_sub(1);
+            if e.src == crate::data::Src::Pocsag {
+                self.pages_unread = self.pages_unread.saturating_sub(1);
+            }
+        }
+    }
+
+    /// A decoder's hit (DEC-7): the inbox count, and a toast only while Popups (0 4 4) is on.
+    /// MDC-3 (Orjux, Dec 8 2026): an MDC1200 PTT-ID heard on the active slot's channel — the decode shown as any
+    /// other (a toast with popups on, the log's count otherwise) and kept for the menu's 最近 MDC row.
+    pub fn mdc_heard(&mut self, p: &ferrite_core::mdc::Packet) {
+        self.mdc_last = Some(*p);
+        self.mdc_heard = self.mdc_heard.saturating_add(1);
+        let mut head = ferrite_ui::text::Buf::<24>::new();
+        let _ = ufmt::uwrite!(head, "MDC {:04X}", p.id);
+        let body: &[u8] = if p.op == ferrite_core::mdc::OP_PTT_POST { "PTT-ID 后".as_bytes() } else { "PTT-ID 前".as_bytes() };
+        // A toast whatever the popups setting: the radio keeps no log, so this is the only place the ID shows as it
+        // arrives; the menu's 最近 MDC row keeps the last one.
+        self.show_toast(head.as_bytes(), body, true);
+    }
+
+    pub fn notify_decode(&mut self, head: &[u8], body: &[u8]) {
+        if self.set.popups {
+            self.notify(head, body, false);
+        } else {
+            self.log_unread = self.log_unread.saturating_add(1);
+        }
+    }
+
+    /// A message to us arrived (APRS-32): the mail badge's count (INBOX-3.1) and its log entry's, with a toast.
+    pub fn notify_message(&mut self, head: &[u8], body: &[u8]) {
+        self.inbox = self.inbox.saturating_add(1);
+        // 0.9.14-beta10：主屏上收到短信就把详情摊开（呼号、时间、正文、坐标、QSY），不必再去 5 里翻。
+        if self.set.popups {
+            self.msg_pop = true;
+        }
+        self.notify(head, body, false);
+        // DISP-15.7: the APRS slot's packets don't wake the screen; a message to us does, as receive would.
+        if self.set.wake_on >= 1 {
+            self.seen = self.now;
+        }
+        if self.aprs.sound != 0 {
+            self.out.push(RadioCmd::Chime { sound: self.aprs.sound, level: self.set.msg_level() }); // APRS-6.1, APRS-6.2
+        }
+    }
+
+    /// APRS-6.4: a message to everyone (`to`: CQ, QST or ALL) from `from`: logged like any decode (a toast and the
+    /// log's count), without the message sound or the envelope's count: it waits above the inbox for a while.
+    pub fn notify_notice(&mut self, from: &[u8], to: &[u8], text: &[u8]) {
+        let mut head = ferrite_ui::text::Buf::<24>::new();
+        head.push(to);
+        head.push(b" from ");
+        head.push(from);
+        self.notify(head.as_bytes(), text, false);
+    }
+
+    /// A decode, arrival or alert was logged: a toast and the log's unread count (SBAR-6); an alert also opens the
+    /// alert screen, with `body` as its event and `head` as its originator.
+    pub fn notify(&mut self, head: &[u8], body: &[u8], alert: bool) {
+        self.log_unread = self.log_unread.saturating_add(1);
+        self.alert |= alert as u8 * ALERT_UNREAD;
+        // a message's or an alert's own text, cut to the toast's line on purpose: the inbox, the log and the alert
+        // screen have it whole
+        use ferrite_ui::widgets as w;
+        self.show_toast(head, w::fit(body, &ferrite_ui::assets::UI_12, w::toast_room(head, true)), true);
+        if alert {
+            let mut a = screens::alert::AlertInfo::NONE;
+            a.event.set(body);
+            a.from.set(head);
+            *self.alert_info = a;
+            self.open_alert(); // WX-4: over any screen
+        }
+    }
+
+    /// The alert screen over any screen (WX-4), except while the crossband repeater runs: then a banner, and the
+    /// screen once the repeater stops; the repeater keeps running (XB-19).
+    fn open_alert(&mut self) {
+        if screens::xb::running(self) {
+            self.alert |= ALERT_WAIT;
+            let event = self.alert_info.event;
+            let room = ferrite_ui::widgets::toast_room(b"ALERT", true); // the event cut on purpose, as in notify
+            self.show_toast(b"ALERT", ferrite_ui::widgets::fit(event.as_bytes(), &ferrite_ui::assets::UI_12, room), true);
+        } else {
+            self.alert &= !ALERT_WAIT;
+            self.open(Dest::Alert);
+        }
+    }
+
+    /// An alert with everything the decoder knows (WX-5): over any screen, flashing, until OK (WX-4, WX-6).
+    pub fn raise_alert(&mut self, a: &screens::alert::AlertInfo) {
+        self.log_unread = self.log_unread.saturating_add(1);
+        self.alert |= ALERT_UNREAD;
+        *self.alert_info = *a;
+        self.open_alert();
+    }
+
+    /// The counts at power on: unread messages to us (the mail badge, INBOX-3.1) and the log's unread entries
+    /// (INBOX-7).
+    pub fn set_inbox(&mut self, messages: u16, log: u16) {
+        self.inbox = messages.min(255) as u8;
+        self.pages_unread = 0;
+        self.log_unread = log.min(255) as u8;
+    }
+
+    /// A SAME header decoded on a slot (WX-4, WX-5): the alert screen over any screen, with its event, areas,
+    /// issue and expiry (local time), originator, slot and frequency. Tests (RWT, RMT) only toast and count in
+    /// the inbox. Nothing happens with SAME alerts off or outside the US and Canada (WX-3). Returns whether the
+    /// full-screen alert went up. The decoder (DSP task) hands headers to the UI task, which calls this.
+    pub fn same_alert(&mut self, h: &ferrite_core::same::SameHeader, slot: u8, freq: Freq10) -> bool {
+        use ferrite_core::same;
+        if !self.set.same_on() {
+            return false;
+        }
+        let mut name = Buf::<30>::new();
+        match same::event_name(&h.event) {
+            Some(n) => name.set(n.as_bytes()),
+            None => {
+                name.set(b"Alert ");
+                name.push(&h.event);
+            }
+        }
+        if same::is_test(&h.event) {
+            self.log_unread = self.log_unread.saturating_add(1);
+            self.show_toast(b"SAME test", name.as_bytes(), true);
+            return false;
+        }
+        // WX-10: with location codes set, a warning counts only when one of its areas is in the list; with
+        // none set, every warning does.
+        // Every kept area counts, and the screen names the one that matched (ferrite#564: a sixth area once read
+        // past the kept four, and the radio restarted).
+        let codes = &self.set.same_codes;
+        let mut shown = h.kept().first().copied().unwrap_or(0);
+        if codes.iter().any(|&c| c != 0) {
+            match h.kept().iter().find(|a| codes.contains(a)) {
+                Some(&m) => shown = m,
+                None => return false,
+            }
+        }
+        let mut a = AlertInfo::NONE;
+        a.event.set(name.as_bytes());
+        let mut areas = Buf::<20>::new();
+        let _ = ufmt::uwrite!(areas, "{}", ferrite_ui::text::Zero(shown, 6));
+        if h.n_areas > 1 {
+            let _ = ufmt::uwrite!(areas, " +{}", h.n_areas - 1);
+        }
+        a.areas.set(areas.as_bytes());
+        let sender = h.sender.iter().rposition(|&c| c != b' ').map_or(&h.sender[..0], |n| &h.sender[..=n]);
+        a.from.set(if sender.is_empty() { same::org_name(&h.org).as_bytes() } else { sender });
+        let tz = settings::TIME_ZONES[self.set.tz as usize % settings::TIME_ZONES.len()] as i32 * 15;
+        a.issued = (h.issued_min as i32 + tz).rem_euclid(1440) as u16;
+        a.until = (a.issued as u32 + h.purge_min as u32).rem_euclid(1440) as u16;
+        (a.slot, a.freq) = (slot, freq);
+        self.raise_alert(&a);
+        true
+    }
+
+    /// First boot (no layout header: BOOT-12): setup runs, and BACK on its first page has nowhere to go.
+    pub fn first_boot(&mut self) {
+        self.go_home();
+        self.screen = Screen::Setup(screens::setup::Setup::new(true));
+    }
+
+    /// At power on, after the self-test: the PIN, if one is set (PIN-1, BOOT-13). Nothing reopens (as after a
+    /// failed check); [`App::power_on`] is the normal start.
+    pub fn ask_pin(&mut self) {
+        self.power_on(false);
+    }
+
+    /// At power on, after a self-test that passed (`resume`) or failed: the PIN if one is set (BOOT-13), then the
+    /// tool open at the last power off (BOOT-19), once the PIN is right. The reset (BOOT-14) and first-run setup
+    /// don't come here.
+    pub fn power_on(&mut self, resume: bool) {
+        self.resume_due = if resume { self.set.resume_tool } else { 0 };
+        if self.set.pin_len > 0 && self.set.pin_mode > 0 {
+            self.go_home();
+            self.screen = Screen::Pin(screens::pin::Pin::power_on());
+        } else {
+            self.resume_tool();
+        }
+    }
+
+    /// BOOT-19: opens the tool due at power on, once, over home. One that refuses (Low Power Mode, PWR-24.4)
+    /// shows its own toast and home stays.
+    pub(crate) fn resume_tool(&mut self) {
+        let t = core::mem::take(&mut self.resume_due);
+        if let Some(&d) = TOOLS.get((t as usize).wrapping_sub(1)) {
+            self.open(d);
+        }
+    }
+
+    /// BOOT-19: the tool up now (1 + its index in [`TOOLS`]), 0 for any other screen: a menu, list or editor
+    /// opened over a tool isn't one.
+    fn tool_open(&self) -> u8 {
+        let i = match self.screen {
+            Screen::Scope(_) => 0,
+            Screen::Counter(_) => 1,
+            Screen::Hf(_) => 2,
+            Screen::Crossband(_) => 3,
+            Screen::ToneSearch(_) => 4,
+            Screen::Sat(_) => 5,
+            Screen::Sstv(_) => 6,
+            Screen::Acars(_) => 7,
+            _ => return 0,
+        };
+        i + 1
+    }
+
+    // ---- events the firmware (and the simulator) report: each opens its screen ----
+
+    /// The volume knob turned to off (the power switch, PWR-17): "Saving...", modal, while the writes finish;
+    /// then the firmware cuts the power. Nothing else happens on screen after this.
+    pub fn power_off(&mut self) {
+        // BOOT-19: the tool up now opens again at power on; any other screen, home. Set here only, so the
+        // power-off save carries it and nothing else writes for it.
+        self.set.resume_tool = self.tool_open();
+        self.go_home();
+        self.screen = Screen::Info(screens::info::Info { page: screens::info::Page::PowerOff });
+    }
+
+    /// The battery reached empty (PWR-16): the empty-battery screen, modal, before the firmware switches off.
+    pub fn battery_empty(&mut self) {
+        self.set.resume_tool = self.tool_open(); // BOOT-19, as at power off
+        self.go_home();
+        self.screen = Screen::Info(screens::info::Info { page: screens::info::Page::EmptyBattery });
+    }
+
+    /// At boot, an SSB patch in flash that matches no known stock version (D15): ask whether to use it,
+    /// over whatever is up (after the PIN, if any).
+    pub fn ssb_patch_found(&mut self) {
+        self.open(Dest::SsbConfirm);
+    }
+
+    /// The Link task: a write session is running (LINK-9): its progress screen (the percentage is the
+    /// Device's `link.write_pct`), keys ignored but BACK, which cancels.
+    pub fn link_write_progress(&mut self) {
+        if !matches!(self.screen, Screen::Link(l) if l.page == screens::link::LinkPage::Progress) {
+            self.open(Dest::WriteProgress);
+        }
+    }
+
+    /// The Link task: the write session ended: back to where it was.
+    pub fn link_write_done(&mut self) {
+        if matches!(self.screen, Screen::Link(l) if l.page == screens::link::LinkPage::Progress) {
+            self.back();
+            self.show_toast(b"Write done", b"", false);
+        }
+    }
+
+    /// MENU held at power on (PIN-6, BOOT-14), after the self-test: the settings reset, asked twice (settings,
+    /// then channels too). It clears the PIN, so it comes before it; BACK on its first question goes on to the
+    /// PIN if one is set (else home). Calibration, stock data and the SSB patch are never touched.
+    pub fn power_on_reset(&mut self) {
+        self.go_home();
+        if self.set.pin_len > 0 && self.set.pin_mode > 0 {
+            self.screen = Screen::Pin(screens::pin::Pin::power_on());
+            self.push_back();
+        }
+        let ask = screens::confirm::Ask::Reset { armed: false };
+        self.screen = Screen::Confirm(screens::confirm::Confirm { ask, boot: true, since: 0 });
+    }
+
+    /// A matrix code went down or up, mapped to a key or not: the key test shows it (KEY-2). The firmware calls
+    /// this for every code, before [`App::key_down`] / [`App::key_up`] for the mapped ones.
+    pub fn raw_key(&mut self, code: u8, down: bool) {
+        self.screen.raw(self, ferrite_core::keys::key(code), Some(code), down);
+    }
+
+    /// The answer to the last write approval or write session (allowed, refused, cancelled), once.
+    pub fn take_link_answer(&mut self) -> Option<screens::link::LinkAnswer> {
+        self.link_answer.take()
+    }
+
+    /// The callsign, for the boot screen (empty until set).
+    pub fn callsign(&self) -> &[u8] {
+        self.set.callsign.as_bytes()
+    }
+
+    /// Dry TX is on (TX-48): the firmware holds the PA drive at 0 while it is.
+    pub fn dry_tx(&self) -> bool {
+        self.dry_tx
+    }
+
+    /// Dry TX on or off: only the radio's menu calls this (TX-48).
+    pub(crate) fn set_dry_tx(&mut self, on: bool) {
+        self.dry_tx = on;
+    }
+
+    /// TX-48.1: the tx-bench build starts every power-on with Dry TX on (the firmware calls this at boot).
+    pub fn dry_at_boot(&mut self) {
+        self.dry_tx = true;
+    }
+
+    /// The radio-wide settings.
+    pub fn settings(&self) -> &Settings {
+        self.set
+    }
+
+    /// The radio-wide settings, to change from outside (the simulator's sample, tests; the link once it
+    /// writes them). The radio state that follows from them is sent again.
+    pub fn settings_mut(&mut self) -> &mut Settings {
+        self.set
+    }
+
+    // ---- inputs ----
+
+    pub fn key_down(&mut self, key: Key, now: u32, store: &impl ChannelStore) {
+        self.tick_keys(now, store);
+
+        self.qsy_watch(store); // APRS-61: a packet's QSY, offered once
+        // KEY-7.7 (ferrite#450): PTT B set Off (0 9 1 4) does nothing: no key-up, no wake, no end to a remote
+        // transmission. The quick menu's own PTT B (night red, HOME-17) still works: it never transmits.
+        if key == Key::Ptt(ferrite_core::keys::PTT_B) && self.set.ptt_b == 1 && self.qmenu.is_none() {
+            self.ptt_b_off = true;
+            return;
+        }
+
+        // XB-20.5: a key (not PTT or SIDE1) stops a running crossband repeater, lit or dark, locked or not, and does
+        // nothing else: it wakes the screen and its release and holds are ignored, as a waking key's.
+        if screens::xb::key_stops(self, key) {
+            self.wake(now);
+            self.swallow(true);
+            self.keys.down(key, now);
+            self.last_input = now;
+            return;
+        }
+        // A dark screen: the key only wakes it, and its release and holds are ignored; PTT acts at once. But with
+        // 0 7 4 3 off a transmission stays dark (DISP-26), so a PTT that keys from a dark screen keys it without
+        // waking it: waking first lit the panel and left it lit after the unkey (Dec 3, 2026).
+        // A remote key (LINK-19, DISP-*) wakes it and acts too: the PC or phone can't see that the screen is dark.
+        let dark_ptt = self.dark() && matches!(key, Key::Ptt(_)) && !self.set.tx_light && !self.remote_in;
+        if !dark_ptt && self.wake(now) && !matches!(key, Key::Ptt(_)) && !self.remote_in {
+            self.swallow(true);
+            self.keys.down(key, now);
+            self.last_input = now; // PWR-26.1: the wake's redraw at full speed
+            return;
+        }
+        // PWR-24.4: SIDE1 + SIDE2 held in Low Power Mode leaves it; neither does its own thing meanwhile.
+        if self.lpm_combo_down(key, now) {
+            self.last_input = now;
+            return;
+        }
+        // LINK-20: a person's PTT during a remote transmission ends it, and does nothing else until let go.
+        if self.local_ptt_down(key, now, store) {
+            return;
+        }
+        self.keys.down(key, now);
+        self.last_input = now;
+        self.pressed = now;
+        self.out.push(RadioCmd::Activity);
+        self.sweep_hold();
+        // FT8 is a listening/decoding screen: a key beep over silence is startling, and the decoder needs no
+        // audio cue. Keep every other screen's key beep as set.
+        let quiet = matches!(self.screen, Screen::Ft8(_));
+        if self.set.key_beep && !quiet && !matches!(key, Key::Ptt(_)) {
+            self.out.push(RadioCmd::Beep { hz: KEY_BEEP_HZ, ms: KEY_BEEP_MS }); // SND-3
+        }
+        if self.tx_pause && !matches!(key, Key::Ptt(_)) {
+            // WATCH-16: a key press ends the pause after a transmission
+            (self.paused_until, self.tx_pause) = (None, false);
+            self.out.push(RadioCmd::PauseWatch(0));
+        }
+        // HOME-17: while the quick menu is up it takes every key but the side connector's PTT (which closes it):
+        // PTT A and PTT B run its features and never get further.
+        if screens::qmenu::key_down(self, key) {
+            return;
+        }
+        // 可自定义按键：侧键映射成“发射”就是按住即发——按下开，松开停，没有长按这一说。
+        // 必须排在快捷菜单之后：快捷菜单里 PF1/PF2 是 GPS/蓝牙键，不能被 PTT 抢走。
+        if let Key::Side(n) = key {
+            if self.side_keys_ptt(n) && !(n == 1 && self.hf_owns_side1()) {
+                self.side_ptt |= 1 << (n.clamp(1, 2) - 1);
+                self.keys.kill(Some(key)); // 长按、短按、松开都不再单独触发
+                let p = if n == 1 { ferrite_core::keys::PTT_SIDE1 } else { ferrite_core::keys::PTT_SIDE2 };
+                return self.key_down(Key::Ptt(p), now, store);
+            }
+        }
+        self.screen.raw(self, Some(key), None, true);
+        if let Key::Ptt(k) = key {
+            // HOME-17 (safety): a PTT pressed while the quick menu was up never keys, even after the menu closed,
+            // until it has been let go (a second down without an up, a bounce, is the same press).
+            if self.ptt_block & screens::qmenu::ptt_bit(k) != 0 {
+                return;
+            }
+            // KEY-14.3: locked in "All" a radio doesn't key either
+            if self.lock_mode() == Some(settings::Lock::All) {
+                return self.locked_toast();
+            }
+            // KEY-7: from any screen; works locked too (KEY-14.1, KEY-14.2). Each screen says what PTT does there.
+            // PTT 1 keys A, PTT 2 keys B, side key 1 keys C; the side connector's PTT keys the active slot.
+            // APRS-21.3 / TX-3：已经在 APRS 只发数据（或紧急频率）的确认页时，第二次 PTT 直接确认发射，
+            // 不能再被下面的 APRS 侧键拦截重新打开确认页。
+            if matches!(self.screen, Screen::Emergency(_)) {
+                self.screen.ptt(self, true);
+                return;
+            }
+            if let Screen::Ft8(ft8) = self.screen {
+                screens::ft8::on_ptt(ft8, self, k, true, store.data());
+                return;
+            }
+            let s = self.ptt_target(k);
+            // APRS-18: in compose any PTT sends; a PTT that would key the APRS slot opens compose from any screen.
+            // Neither keys voice.
+            if matches!(self.screen, Screen::Compose(c) if !c.quick_edit_on()) {
+                return screens::msgs::send(self, store);
+            }
+            // HF-23.2 (Discord report, 0.9.11): in HF mode no PTT is a slot's: the screen keys HF mode's frequency
+            // ([`screens::hf::transmit`]), so the APRS slot's compose, the pager's Pages and a slot's scan
+            // (paused, HF-6) are left alone. With C the active APRS slot, PTT A opened compose and left HF mode.
+            // SAT-10.1 (Discord report, 0.9.14): likewise a satellite's pass page keys its uplink: with C the active APRS
+            // slot, PTT there opened Send Message.
+            let hf = screens::hf::in_hf(self) || matches!(self.screen, Screen::Sat(s) if s.on_pass());
+            // APRS-18.1 (Discord report, 0.9.12, ferrite#554): locked, a PTT on the APRS or pager slot opens nothing:
+            // compose or Pages couldn't be used or left until unlocked.
+            if !hf && self.locked() && self.aprs_slot(s) {
+                return self.locked_toast();
+            }
+            if !hf && self.pager_on() && self.aprs_slot(s) {
+                return self.open(Dest::Pages); // DEC-21: PTT on the pager slot opens Pages, never transmits
+            }
+            if !hf && self.aprs_slot(s) {
+                // Orjux（12-18 反馈）：侧键映射成“发射”时，在 APRS 槽按住就直接发（和长按 V/M 的“立即发信标”
+                // 同一条路：beacon_now），不再先进“APRS 频率：仅数据”确认页要再按一次；松手不做别的。
+                // 只对侧键来的 PTT_SIDE1 生效；普通 PTT（开消息页）和应急频点/APRS 频点的双击确认页照旧。
+                if k == ferrite_core::keys::PTT_SIDE1 {
+                    return screens::opts::beacon_now(self, store);
+                }
+                return self.open(Dest::Compose);
+            }
+            self.ptt_slot = s;
+            if !hf {
+                self.scan_ptt(s, store);
+            }
+            self.screen.ptt(self, true);
+        }
+    }
+
+    pub fn key_up(&mut self, key: Key, now: u32, store: &impl ChannelStore) {
+        self.tick_keys(now, store);
+
+        if let Key::Side(n) = key {
+            let bit = 1 << (n.clamp(1, 2) - 1);
+            if self.side_ptt & bit != 0 {
+                self.side_ptt &= !bit;
+                self.keys.release(key, now);
+                let p = if n == 1 { ferrite_core::keys::PTT_SIDE1 } else { ferrite_core::keys::PTT_SIDE2 };
+                return self.key_up(Key::Ptt(p), now, store);
+            }
+        }
+
+        if key == Key::Ptt(ferrite_core::keys::PTT_B) && core::mem::take(&mut self.ptt_b_off) {
+            return; // KEY-7.7: the press did nothing, nor does its release (a transmission on PTT A keeps going)
+        }
+
+        self.lpm_combo_up(key);
+        if self.local_ptt_up(key) {
+            return; // LINK-20: the press that ended a remote transmission
+        }
+        if !matches!(key, Key::Ptt(_)) && self.swallow(false) {
+            self.keys.release(key, now);
+            return;
+        }
+        self.screen.raw(self, Some(key), None, false);
+        if let Key::Ptt(k) = key {
+            // HOME-17: a PTT the quick menu took comes up: it never went down for the screen, so nor does it come up
+            let bit = screens::qmenu::ptt_bit(k);
+            if self.ptt_block & bit == 0 {
+                self.screen.ptt(self, false);
+            }
+            self.ptt_block &= !bit;
+            self.ptt_released(); // TX-25: whatever the screen did, PTT up unkeys
+        }
+        match self.keys.release(key, now) {
+            Some(e) if e.press == Press::Short => self.on_key(e, store),
+            // The release after a long press: only the screen hears it (the shortcut map runs its shortcut).
+            Some(e) if !self.locked() || self.lock_sides() && matches!(e.key, Key::Side(_)) => self.screen.key(self, e, store),
+            _ => {}
+        }
+        self.reconcile_mode(); // MODE-2: PTT up, or what the key did
+    }
+
+    /// Knob: +1 per click clockwise.
+    pub fn knob(&mut self, d: i8, now: u32, store: &impl ChannelStore) {
+        self.tick_keys(now, store);
+        if self.wake(now) && !self.remote_in {
+            return; // a remote knob step (LINK-19) wakes and acts, as a remote key
+        }
+        self.last_input = now;
+        self.pressed = now;
+        self.out.push(RadioCmd::Activity);
+        self.sweep_hold();
+        if self.locked() && !(self.lock_sides() && self.side1_squelch()) {
+            return self.locked_toast(); // KEY-14; with the keypad's lock SIDE1 + knob, the squelch, works (SQL-11)
+        }
+        if screens::qmenu::knob(self, d as i32) {
+            return; // HOME-17: brightness while the quick menu is up
+        }
+        self.screen.knob(self, d as i32, store);
+        self.knob_at = Some(now); // HOME-13: home holds its heavier redraws while the knob turns
+        self.reconcile_mode(); // MODE-2
+    }
+
+    /// APRS-61: a packet that names a frequency offers the switch (a strict hit) or says so (a hint), once.
+    fn qsy_watch(&mut self, store: &impl ChannelStore) {
+        if matches!(self.screen, Screen::Confirm(_)) || self.lock.is_some() {
+            return;
+        }
+        let d = store.data();
+        let mut found: Option<(u32, crate::qsy::Hit)> = None;
+        for i in 0..d.messages().min(6) {
+            let Some(m) = d.message(i) else { continue };
+            if !m.inbound {
+                continue;
+            }
+            if let Some(h) = crate::qsy::scan(m.text.as_bytes()) {
+                let mut k = 0x811c_9dc5u32;
+                for &b in m.peer.as_bytes().iter().chain(m.text.as_bytes()) {
+                    k = (k ^ b as u32).wrapping_mul(16_777_619);
+                }
+                found = Some((k, h));
+                break;
+            }
+        }
+        if found.is_none() {
+            for i in 0..d.stations().min(4) {
+                let Some(st) = d.station_ram(i) else { continue };
+                if let Some(h) = crate::qsy::scan(st.comment.as_bytes()) {
+                    let mut k = 0x811c_9dc5u32 ^ st.times as u32;
+                    for &b in st.call.as_bytes().iter().chain(st.comment.as_bytes()) {
+                        k = (k ^ b as u32).wrapping_mul(16_777_619);
+                    }
+                    found = Some((k, h));
+                    break;
+                }
+            }
+        }
+        let Some((k, h)) = found else { return };
+        if k == self.qsy_seen {
+            return;
+        }
+        self.qsy_seen = k;
+        // Typing takes priority: a beacon heard mid-message doesn't yank the editor away. The offer waits.
+        if self.typing() {
+            self.qsy_offer = h.q;
+            self.qsy_wait = h.strict;
+            self.show_toast("收到 QSY".as_bytes(), "退出编辑后询问".as_bytes(), false);
+            return;
+        }
+        // 0 5 10 (Orjux 0.9.14-beta9): 询问 / 只提示 / 关。原来一律弹确认页，正在操作时一按 OK 就换了频率。
+        match self.set.qsy_mode() {
+            2 => {}
+            1 => {
+                self.qsy_offer = h.q;
+                let mut t = ferrite_ui::text::Buf::<24>::new();
+                crate::qsy::short(&h.q, &mut t);
+                self.show_toast("收到 QSY（未切换）".as_bytes(), t.as_bytes(), false);
+            }
+            _ if h.strict => {
+                self.qsy_offer = h.q;
+                screens::confirm::ask(self, screens::confirm::Ask::Qsy { loose: false });
+            }
+            _ => {
+                // A loose read used to be a three-second toast, which the report called a flash (Dec 10, 2026): the
+                // offer now waits like the strict one, and its page says the frequency was guessed.
+                self.qsy_offer = h.q;
+                screens::confirm::ask(self, screens::confirm::Ask::Qsy { loose: true });
+            }
+        }
+    }
+
+    /// In an editor: a key pressed there belongs to the text, not to a page that would replace it.
+    fn typing(&self) -> bool {
+        matches!(self.screen, Screen::Text(_) | Screen::Compose(_) | Screen::Confirm(_))
+    }
+
+    /// The QSY held back while typing: offered once the editor is left (strict and loose both wait now).
+    fn qsy_pending(&mut self) {
+        if self.qsy_wait && !self.typing() {
+            self.qsy_wait = false;
+            screens::confirm::ask(self, screens::confirm::Ask::Qsy { loose: false });
+        }
+    }
+
+    /// Time passes: long presses and repeats, toasts, undo, timeouts; and the latest snapshot.
+    pub fn tick(&mut self, now: u32, live: &LiveAll, store: &impl ChannelStore) {
+        // 0.9.14-beta10：新短信在主屏上直接开详情页；有 QSY 的那条，OK 才调（不按就什么也不做）。
+        if self.msg_pop {
+            self.msg_pop = false;
+            screens::msgs::pop_new(self, store);
+        }
+        self.radio.refusals_seen = live.tx.refusals; // TX-50
+        self.tick_keys(now, store);
+        // 0.9.14-beta13：地图区的起点按外挂容量定（16 MB 外挂用后段 11 MB，4 MB 的用 SSTV 第四槽让出的
+        // 384 KB）。以前一处都没调 `map::set_base`，`base()` 一直是 0，地图页永远只显示「还没有离线地图」，
+        // 方向键也就移不动任何东西（2026-12-15 群反馈）。
+        if store.track_ok() {
+            if ferrite_core::map::base() != ferrite_core::layout::MAP.start {
+                ferrite_core::map::set_base(ferrite_core::layout::MAP.start);
+            }
+        } else if ferrite_core::map::base() != ferrite_core::layout::MAP4.start {
+            ferrite_core::map::set_base(ferrite_core::layout::MAP4.start);
+        }
+        // Orjux 0.9.13-beta3：GPS 开着就把位置顺序写进外挂的 TRACK 区（手机位置不算；自己按距离和时间去重）。
+        if self.gps_cfg().on && store.track_ok() {
+            if let Some(f) = store.data().fix().filter(|f| !f.phone) {
+                let d = store.data();
+                if d.track_len() < crate::radio_data::TRACK_POINTS {
+                    if !d.track_started() {
+                        if store.track_reset() {
+                            d.track_began();
+                            // 开机第一点也要落下，否则要等第二个点才开始有线。
+                            if store.track_append(ferrite_core::layout::TRACK.start, f.pos.lat, f.pos.lon) {
+                                d.track_added(f.pos.lat, f.pos.lon, f.utc_s);
+                            }
+                        }
+                    } else {
+                        let last = d.track_last();
+                        let too_close = last.is_some_and(|p| {
+                            let (dlat, dlon) = ((p.lat - f.pos.lat) as i64, (p.lon - f.pos.lon) as i64);
+                            dlat * dlat + dlon * dlon < 220 * 220 && f.utc_s.wrapping_sub(p.utc) < 3
+                        });
+                        let addr = ferrite_core::layout::TRACK.start + d.track_len() as u32 * 8;
+                        if !too_close && addr + 8 <= ferrite_core::layout::TRACK.end && store.track_append(addr, f.pos.lat, f.pos.lon) {
+                            d.track_added(f.pos.lat, f.pos.lon, f.utc_s);
+                        }
+                    }
+                }
+            }
+        }
+        self.qsy_pending();
+        crate::screens::scan::feed_range(self, store); // SCAN-27
+        // Decision 333: the store keeps the member lists of the slots' zones (CHAN-36)
+        store.slot_zones([self.slots[0].zone, self.slots[1].zone, self.slots[2].zone]);
+        // UPD-16, LINK-61: the chip's data waits for Console: said once, over whatever is up
+        if store.data().layout_found() != 0 && !self.update_told {
+            self.update_told = true;
+            self.open(Dest::FinishUpdate);
+        }
+        local::tick(self, store); // CHAN-34: before anything steps through a slot's zone
+        // Channel scans in the Radio task: their set going out, and the frequencies it asks for.
+        chanscan::feed(self, store);
+        chanscan::answer(self, live, store);
+        self.lights_tick(now, live);
+        self.lpm_tick(); // PWR-24
+        self.pin_wait_tick(); // PIN-3
+        self.meter_peak_tick(now, live);
+        let mut rx = 0;
+        let mut scan = 0;
+        let mut relay = 0;
+        for (i, s) in live.slots.iter().enumerate() {
+            rx |= (s.squelch_open as u8) << i;
+            scan |= (s.scanning as u8) << i;
+            relay |= (s.relay as u8) << i;
+            if s.squelch_open {
+                self.last_heard = Some((i as u8, now));
+            }
+            self.heard[i] = s.heard_tone;
+            self.scan_hit[i] = if s.scanning && s.held { s.freq } else { 0 };
+            if self.scan_hit[i] != 0 {
+                self.last_hit[i] = self.scan_hit[i]; // SCAN-6
+            }
+        }
+        // Reports 11/18: a second and a half sweeping, two seconds for the slot that shares the chip, so both the
+        // strip and the watched channel work; a strip the operator paused stays paused.
+        self.strip_yield = !self.strip_paused
+            && matches!(self.screen, Screen::Home)
+            && self.set.layout == 1
+            && self.strip_contended()
+            && now % 3500 >= 1500;
+        // PWR-24.8: the active slot's last reception, for Low Power Mode's home.
+        let a = self.active as usize;
+        if rx & 1 << a != 0 {
+            let r = live.slots[a].rssi;
+            if self.rx_mask & 1 << a == 0 || self.last_rx.0 != a as u8 || self.last_rx.2 != 0 {
+                self.last_rx = (a as u8, now, 0, r);
+            } else {
+                self.last_rx.3 = self.last_rx.3.max(r);
+            }
+        } else if self.last_rx.0 == a as u8 && self.last_rx.2 == 0 && self.last_rx.1 != 0 {
+            self.last_rx.2 = now.max(1);
+        }
+        // CHAN-25: Recent gets a channel when you tune to it (the active slot's), transmit on it, or a slot on it
+        // opens squelch.
+        let opened = rx & !self.rx_mask;
+        for i in 0..SLOTS {
+            let sl = &self.slots[i];
+            let Some(c) = sl.ch.filter(|_| sl.on_channel()) else { continue };
+            if i == self.active as usize {
+                store.tuned(c.num);
+            }
+            if opened & 1 << i != 0 || self.radio.keyed == Some(i as u8) && store.recent(0) != Some(c.num) {
+                store.used(c.num);
+            }
+        }
+        // SCAN-28, SCAN-5: a scan that ended itself on a hit (Resume "Stop") leaves the receiver there with that
+        // channel's settings: the slot moves onto it, as SIDE2 on a hit would (SCAN-6), so the slot, its card and
+        // the receiver agree; a hit it can't find puts the slot's own back.
+        for i in 0..SLOTS as u8 {
+            let lv = live.slots[i as usize];
+            if self.scan_mask & 1 << i != 0 && !lv.scanning && lv.held && lv.freq != 0 {
+                self.last_hit[i as usize] = lv.freq;
+                self.scan_move(i, lv.freq, store);
+                if self.slots[i as usize].freq() != lv.freq {
+                    self.send_slot(i);
+                }
+            }
+        }
+        if relay != 0 && self.relay_mask == 0 {
+            self.show_toast(b"Watch off", b"HF needs the relay", false); // WATCH-11.2
+        }
+        (self.rx_mask, self.scan_mask, self.relay_mask) = (rx, scan, relay);
+        if let Some(t) = self.toast.filter(|t| after(now, t.until)) {
+            self.toast = None;
+            self.drawn.popup_gone |= t.center;
+        }
+        if !self.lock_asking() {
+            self.lock_ask = 0; // KEY-13: before the 16-bit time comes round again
+        }
+        self.ptt_stuck_notice(live.tx.ptt_stuck);
+        if self.alert & ALERT_WAIT != 0 && !screens::xb::running(self) && self.radio.keyed.is_none() {
+            self.open_alert();
+        }
+        if self.undo.is_some_and(|u| after(now, u.until)) {
+            self.undo = None;
+        }
+        if self.set_undo.is_some_and(|u| after(now, u.until)) {
+            self.set_undo = None;
+        }
+        self.alert_tone();
+        if screens::shared::Mix::new().h(&self.set.callsign).get() != self.cw_sent {
+            self.send_tx_tones(); // VOX-12, XB-12: CW ID sends the callsign as it is now
+        }
+        self.vox_tick(live, now, store);
+        if self.paused_until.is_some_and(|t| after(now, t)) {
+            (self.paused_until, self.tx_pause) = (None, false);
+        }
+        // WATCH-16: after a transmission, the configured quiet on the active slot before watch resumes.
+        let tx_pause = self.set.tx_pause_s();
+        if tx_pause == 0 {
+            self.tx_pause = false;
+        } else if self.tx_pause && self.rx_mask & 1 << self.active != 0 && self.paused_until.is_some_and(|t| t.wrapping_sub(now) < (tx_pause as u32 - 5) * 1000) {
+            self.paused_until = Some(now.wrapping_add(tx_pause as u32 * 1000));
+            self.out.push(RadioCmd::PauseWatch(tx_pause));
+        }
+        // TX-30.2: the timeout's beep, once the transmitter is off
+        if self.timeout_beep != 0 && after(now, self.timeout_beep) {
+            self.timeout_beep = 0;
+            self.out.push(RadioCmd::Beep { hz: ALERT_HZ, ms: ALERT_MS });
+        }
+        // MENU-28: a menu's timeout is 0 7 9's (Off never); other screens keep their own (EDIT-6)
+        let timeout = self.screen.timeout().and_then(|t| if t == MENU_TIMEOUT_MS { self.set.menu_timeout_ms() } else { Some(t) });
+        if timeout.is_some_and(|t| now.wrapping_sub(self.last_input) >= t) {
+            self.go_home();
+        }
+        self.aprs_tick(store.data());
+        self.radio_tick(live);
+        self.sat_tick(store.busy()); // SAT-6, SAT-8, SAT-8.4, SAT-12
+        self.clock_alarm_tick(); // Orjux（12-14）：0 7 10 的闹钟
+        self.screen.tick(self, live);
+        self.remote_tick(now, store); // LINK-20: after the screen's own unkeys (TX-30, the Radio task's stops)
+        self.remote_keys_tick(now, store); // LINK-19: a remote long press let go on time
+        if core::mem::take(&mut self.want_reset) {
+            screens::confirm::reset_all(self, store);
+        }
+        if self.knob_at.is_some() && !self.knob_busy() {
+            self.knob_at = None; // HOME-13: rested; home draws what it held
+        }
+        screens::qmenu::expire(self); // HOME-17: 5 s idle, dark, locked or away from home
+        self.acars_scan_tick(live, store); // ACARS-12
+        crate::ft8::slot_tick(self, live, store.data());
+        self.reconcile_mode(); // MODE-2: however the screen or a setting changed
+    }
+
+    /// Orjux（12-14）：0 7 10 的闹钟。本地时钟走到那一分钟响一遍铃（一共三遍，约 21 秒，自己停），
+    /// 同时点亮屏幕；和卫星提醒一样受"提示音"（0 7 5 3）管。板子没有 RTC，拨开关关机后叫不醒。
+    fn clock_alarm_tick(&mut self) {
+        let Some(at) = self.set.alarm_min() else { return };
+        // 本地时钟和状态栏那个是同一个来源（GPS 或手设，GPS-23）
+        let Some(utc) = self.sat_now() else { return };
+        if crate::gpsdata::local_clock(utc, self.set.tz).0 != at {
+            self.alarm_done = 0xFFFF; // 这一分钟过去了，明天再响
+            return;
+        }
+        if self.alarm_done == at {
+            return; // 这一分钟已经响过
+        }
+        self.alarm_done = at;
+        self.wake(self.now);
+        if self.set.alert_tones {
+            self.sat.bell_on = true;
+            self.sat.bell_i = 0;
+            self.sat.bell_at = self.now;
+            self.bell_tick();
+        }
+    }
+
+    fn tick_keys(&mut self, now: u32, store: &impl ChannelStore) {
+        self.now = now;
+        screens::qmenu::expire(self); // HOME-17: closed by time before the input is looked at
+        let mut evs = [None; 8];
+        let mut n = 0;
+        self.keys.tick(now, |e| {
+            if n < evs.len() {
+                evs[n] = Some(e);
+                n += 1;
+            }
+        });
+        if self.swallowing() {
+            return; // the key that woke the screen: no long press or repeat either
+        }
+        for e in evs.into_iter().flatten() {
+            if self.qmenu.is_some() {
+                break; // HOME-17: the quick menu just opened and took every key held
+            }
+            self.last_input = now;
+            // LINK-19: a long press or repeat of a key the link holds is a remote key's (it never transmits).
+            let was = self.remote_in;
+            self.remote_in |= self.remote_held(e.key);
+            self.on_key(e, store);
+            self.remote_in = was;
+            self.reconcile_mode(); // MODE-2
+        }
+        // SQL-9.1: SIDE1 let go (or used as a modifier and let go): the held monitor closes, unless latched since.
+        if self.mon_held != 0 && !self.keys.is_held(Key::Side(1)) {
+            let slot = self.mon_held - 1;
+            self.mon_held = 0;
+            if self.monitor & 1 << slot == 0 {
+                self.out.push(RadioCmd::Monitor { slot, on: false });
+            }
+        }
+    }
+
+    // ---- what keys do ----
+
+    fn on_key(&mut self, e: KeyEvent, store: &impl ChannelStore) {
+        use Press::*;
+        if self.screen.modal() {
+            return self.screen.key(self, e, store); // the PIN at power on, power off, a link write
+        }
+        // One BACK rule (KEY-5): short BACK is the screen's, and goes back one level ([`App::back`]); hold BACK
+        // goes home from anywhere but the modal screens. Hold # toggles the lock (KEY-13).
+        match (e.key, e.press) {
+            (Key::Exit, Long) => return self.go_home(),
+            // BOOT-14: the armed reset's hold # is the reset's, not the key lock
+            (Key::Hash, Long) if matches!(self.screen, Screen::Confirm(c) if c.ask == screens::confirm::Ask::Reset { armed: true }) => return,
+            (Key::Hash, Long) if self.set.chan_only => return self.leave_chan_only(), // PIN-5
+            (Key::Hash, Long) if self.locked() && self.set.pin_mode == 2 => {
+                // KEY-16: unlocking asks for the PIN
+                return self.open(Dest::Pin);
+            }
+            // One physical hold must lock once: a bouncing # came through as three long presses, each locking or
+            // unlocking again and showing its popup (reported Dec 5, 2026).
+            (Key::Hash, Long) if self.now.wrapping_sub(self.lock_at) < LOCK_DEBOUNCE_MS => return,
+            (Key::Hash, Long) if self.locked() => {
+                self.unlock();
+                return self.show_toast("键盘已解锁".as_bytes(), b"", false);
+            }
+            (Key::Hash, Long) => {
+                self.lock_keys(true);
+                return self.lock_toast();
+            }
+            _ => {}
+        }
+        if self.locked() {
+            // KEY-14, SQL-11: PTT goes through key_down/key_up. The keypad's lock (KEY-14.1) lets the side keys
+            // through (SIDE1 monitor, SIDE2 scan and counter: the screen's own) and SIDE1 + ▲▼ (squelch, as SIDE1 +
+            // knob: [`App::knob`]); SIDE1 + ◀▶ (the clarifier, a retune) and SIDE2 + ▲▼ (a tuning step) stay locked.
+            let sides = self.lock_sides();
+            let asking = self.lock_asking();
+            match (e.key, e.press) {
+                (Key::Ptt(_), _) => {}
+                // KEY-13: for the lock popup's time * locks All, 0 All but PTT; the key does nothing else
+                (Key::Star | Key::Digit(0), _) if asking => {
+                    self.lock = Some(if e.key == Key::Star { settings::Lock::All } else { settings::Lock::AllButPtt });
+                    self.lock_ask = 0;
+                    self.lock_toast();
+                }
+                // SQL-11, SQL-9.3: SIDE1 is the monitor key while locked too, wherever it has no job of its own
+                (Key::Side(1), Short | Long) if sides && !self.screen.own_side1() => self.monitor_key(e.press),
+                (Key::Side(_), _) if sides => self.screen.key(self, e, store),
+                (Key::Up | Key::Down, Short | Repeat) if sides && self.side1_squelch() => self.screen.key(self, e, store),
+                _ => self.locked_toast(),
+            }
+            return;
+        }
+        // SAT-12: OK on the pass alarm's toast opens the pass page.
+        if (e.key, e.press) == (Key::Menu, Short) && self.sat_toast_ok() {
+            return;
+        }
+        // 可自定义按键（原厂那套）：两个侧键的短按、长按各查各的格子，0 才是出厂默认
+        // （短按 SIDE1 监听、SIDE2 扫描；长按 SIDE1 按住监听、SIDE2 频率计）。
+        if let Key::Side(n) = e.key {
+            if !(n == 1 && self.hf_owns_side1())
+                && !(n == 2 && e.press == Press::Short && self.hf_owns_side2_short())
+            {
+                let id = match e.press {
+                    Press::Short => self.side_map(n),
+                    Press::Long => self.side_hold_map(n),
+                    _ => 0,
+                };
+                if id != 0 {
+                    return keymap::run(self, id, store);
+                }
+            }
+        }
+        // MENU-25: hold MENU is this screen's options, on every screen the same way.
+        if (e.key, e.press) == (Key::Menu, Long) && !self.screen.own_hold_menu() {
+            // A screen with no options of its own does nothing, quietly (0.9.9-beta4): the three second "no
+            // options here" toast was the page saying it had nothing to say, and on the screens that show it
+            // most (home) it was noise.  The screen's own options still open as they did.
+            let _ = self.screen.options(self);
+            return;
+        }
+        // SQL-9.3: SIDE1 is the monitor key on every screen that doesn't give it a job of its own.
+        if matches!((e.key, e.press), (Key::Side(1), Short | Long)) && !self.screen.own_side1() {
+            return self.monitor_key(e.press);
+        }
+        // KEY-19: ◀▶ are the knob, unless the screen gives them a job of its own.
+        if matches!((e.key, e.press), (Key::Left | Key::Right, Short | Repeat)) && !self.screen.own_arrows() {
+            return self.screen.knob(self, if e.key == Key::Right { 1 } else { -1 }, store);
+        }
+        self.screen.key(self, e, store);
+    }
+
+    // ---- actions ----
+
+    /// PIN-11 (ferrite#604): the power-on PIN is up, or under a screen that opened over it by itself (an alert):
+    /// the radio is still locked, so no slot is heard and nothing is sent.
+    pub fn pin_locked(&self) -> bool {
+        core::iter::once(&Some(self.screen)).chain(self.back.iter()).flatten().any(|s| matches!(s, Screen::Pin(p) if p.blocks()))
+    }
+
+    /// Home, forgetting where BACK would return (HOME-2).
+    pub fn go_home(&mut self) {
+        self.screen = Screen::Home;
+        self.back = [None; BACK_DEPTH];
+        self.group_rows = [0; screens::groups::MEMO_BYTES]; // MENU-24: remembered for one visit to the menu
+        self.reconcile_mode(); // MODE-1: a scope, search or repeater stops with its screen, before what follows
+    }
+
+    /// Opens a screen by where it is in the manual ([`Dest`]), remembering this one for BACK. Screens not built
+    /// yet open as a "coming" placeholder ([`screens::nav::enter`]).
+    pub fn open(&mut self, dest: Dest) {
+        // PWR-24.4: Low Power Mode has no scan, band scope, counter, tone search (its chip awake throughout, as the
+        // counter's: ferrite#142), broadcast, HF mode, crossband (two VFOs) or satellite mode (both chips awake, and
+        // no GPS: ferrite#133): nothing that keeps a receiver sweeping or listening; menus and editing stay.
+        if self.low_power()
+            && matches!(dest, Dest::Scan | Dest::BandScope | Dest::Counter | Dest::ToneSearch | Dest::HfMode | Dest::Crossband | Dest::Satellites)
+        {
+            return self.lpm_refuse();
+        }
+        // PIN-5: channel-only mode has no MENU 0 and no editing
+        if matches!(dest, Dest::Advanced | Dest::Group(_) | Dest::Sub(..) | Dest::ChannelEdit | Dest::SaveChannel | Dest::AddRepeater | Dest::Quick)
+            && self.chan_only_refuse()
+        {
+            return;
+        }
+        // A tone cell (the edit grid's 收亚音 / 发亚音, MENU-17) opens the tone picker on that row, so the modes are
+        // ◀▶'s chips and the values the knob's, not one flat list of every tone.
+        let mut dest = dest;
+        let tone_row = match dest {
+            screens::nav::Dest::Value(slot::Item::RxTone) => Some(0u8),
+            screens::nav::Dest::Value(slot::Item::TxTone) => Some(1u8),
+            _ => None,
+        };
+        if tone_row.is_some() {
+            dest = screens::nav::Dest::Tones;
+        }
+        self.push_back();
+        self.screen = screens::nav::enter(dest, self);
+        if let Some(row) = tone_row {
+            if let screens::Screen::Tones(mut t) = self.screen {
+                t.row = row;
+                self.screen = screens::Screen::Tones(t);
+            }
+        }
+        self.reconcile_mode(); // MODE-2: a mode screen's mode starts as it opens
+    }
+
+    /// Remembers the screen up now for BACK (MENU-24); full, the oldest goes.
+    pub(crate) fn push_back(&mut self) {
+        if self.back[BACK_DEPTH - 1].is_some() {
+            self.back.copy_within(1.., 0);
+            self.back[BACK_DEPTH - 1] = None;
+        }
+        if let Some(b) = self.back.iter_mut().find(|b| b.is_none()) {
+            *b = Some(self.screen);
+        }
+    }
+
+    /// Short BACK, on every screen (KEY-5, MENU-24): back one level, to the screen this one was opened from
+    /// ([`App::open`] or [`App::push_back`] remembered it), or home when it was opened from home. Screens with
+    /// steps of their own (an edit, a sub-page, typed digits) take one step back first.
+    fn back(&mut self) {
+        match self.back.iter_mut().rev().find(|b| b.is_some()).and_then(|b| b.take()) {
+            Some(s) if !matches!(s, Screen::Home) => {
+                self.screen = s;
+                self.reconcile_mode(); // MODE-1
+            }
+            _ => self.go_home(), // home by BACK too stops what the screens started
+        }
+    }
+
+    /// SIDE1 held on home or the squelch screen: the knob and ▲▼ set the squelch (SQL-10), locked too (SQL-11).
+    fn side1_squelch(&self) -> bool {
+        self.keys.is_held(Key::Side(1)) && matches!(self.screen, Screen::Home | Screen::Squelch(_))
+    }
+
+    /// KEY-13: the lock's popup in the middle of the screen names what it covers: Keypad's offers the wider modes for
+    /// as long as * and 0 choose them ([`App::lock_keys`]), the others say whether PTT still works.
+    pub(crate) fn lock_toast(&mut self) {
+        match self.lock.unwrap_or(settings::Lock::Keypad) {
+            settings::Lock::Keypad => {
+                self.show_popup("键盘已锁".as_bytes(), LOCK_ASK);
+                if let Some(t) = &mut self.toast {
+                    t.until = self.now.wrapping_add(TOAST_MS);
+                }
+            }
+            settings::Lock::AllButPtt => self.show_popup("全部按键已锁".as_bytes(), "PTT 可用".as_bytes()),
+            settings::Lock::All => self.show_popup("全部按键已锁".as_bytes(), "PTT 也锁".as_bytes()),
+        }
+    }
+
+    /// Locked with the keypad's lock (KEY-14.1): the side keys still work.
+    fn lock_sides(&self) -> bool {
+        self.lock == Some(settings::Lock::Keypad)
+    }
+
+    fn locked_toast(&mut self) {
+        // KEY-14.4: a side key held through a refused key or knob step gives nothing at its release either (SIDE2's
+        // scan, SIDE1's monitor), as a modifier that was used
+        self.keys.used(Key::Side(1));
+        self.keys.used(Key::Side(2));
+        self.show_toast(b"Locked:", b"hold # to unlock", false); // KEY-14
+    }
+
+    /// A toast from outside the app (the firmware's bring-up notice at boot).
+    pub fn notice(&mut self, head: &[u8], body: &[u8]) {
+        self.show_toast(head, body, false);
+    }
+
+    /// The short refusal beep (SND-4, TEXT-5), from the BK4829's tone generator (SND-11).
+    /// TX-21.1: 0 8 7 changed: the three VFOs take the new busy lockout (channels keep their own).
+    pub(crate) fn set_busy_default(&mut self) {
+        let busy = self.set.busy_default as u8;
+        for a in 0..SLOTS as u8 {
+            self.slots[a as usize].cfg.busy = busy;
+            if !self.slots[a as usize].on_channel() {
+                self.send_slot(a);
+            }
+        }
+    }
+
+    pub(crate) fn beep_refused(&mut self) {
+        self.refusal_beeps = self.refusal_beeps.wrapping_add(1);
+        self.out.push(RadioCmd::Beep { hz: REFUSED_HZ, ms: REFUSED_MS });
+    }
+
+    pub(crate) fn show_toast(&mut self, head: &[u8], body: &[u8], icon: bool) {
+        // DISP-31: replacing a centred popup (the lock's, say) with a hint-bar toast: the popup's box is cleared and
+        // the screen under it drawn again (it stayed on the screen: the knob while locked)
+        self.drawn.popup_gone |= self.toast.is_some_and(|t| t.center);
+        // 提示条的英文头/说明走实时表（和界面标签同一张 zhlive）：`show_toast(b"Watch off", ..)` 在中文下是
+        // 「停止守听」。只命中表里有的整串，别的一律原样（信道名、频率这些用户数据不会被改）。
+        self.toast = Some(Toast { head: Buf::from(head), body: Buf::from(body), icon, center: false, until: self.now.wrapping_add(TOAST_MS) });
+    }
+
+    /// SAFE-14: "PTT stuck" and the inputs held since boot (`stuck`: [`ferrite_core::stuck`]'s bits, held now in the
+    /// low nibble, stuck since boot in the high), as a popup in the middle of the screen over whatever is up (the
+    /// hint bar's toast was missed on the radio, Oct 13, 2026): kept up while held, over any other toast, and
+    /// [`STUCK_AFTER_MS`] after the release; inputs let go before the UI first looked are named once for as long.
+    fn ptt_stuck_notice(&mut self, stuck: u8) {
+        use crate::screens::STUCK_HEAD;
+        use ferrite_core::stuck::{names, EVER_SHIFT, NOW};
+        let held = stuck & NOW;
+        let mask = if held != 0 {
+            held
+        } else if !self.stuck_shown && stuck >> EVER_SHIFT != 0 {
+            stuck >> EVER_SHIFT
+        } else {
+            return; // released: the popup goes at its time (the toast expiry above)
+        };
+        self.stuck_shown = true;
+        let mut b = [0u8; 28];
+        let n = names(mask, &mut b);
+        let ours = self.toast.is_some_and(|t| t.center && t.head.as_bytes() == STUCK_HEAD && t.body.as_bytes() == &b[..n]);
+        if !ours {
+            self.show_popup(STUCK_HEAD, &b[..n]);
+        }
+        if let Some(t) = &mut self.toast {
+            t.until = self.now.wrapping_add(STUCK_AFTER_MS);
+        }
+    }
+
+    /// A hold-digit shortcut's popup in the middle of the screen: what ran, and its new value if it has one (HOME-8).
+    pub(crate) fn show_popup(&mut self, head: &[u8], body: &[u8]) {
+        self.drawn.popup_gone |= self.toast.is_some_and(|t| t.center);
+        self.toast = Some(Toast { head: Buf::from(head), body: Buf::from(body), icon: false, center: true, until: self.now.wrapping_add(POPUP_MS) });
+    }
+
+    /// A watched slot (not the active one) is receiving.
+    fn watched_rx(&self) -> bool {
+        self.rx_mask & self.watch_mask() & !(1 << self.active) & !self.relay_mask != 0
+    }
+
+    /// SCOPE-14 (UI backlog 7): a key or knob step while the scope or home's strip sweeps holds the sweep and
+    /// starts its pass again, so the input is handled and drawn first; the bars catch up after.
+    fn sweep_hold(&mut self) {
+        if matches!(self.radio.mode, screens::activity::Mode::Scope | screens::activity::Mode::Strip) {
+            self.out.push(RadioCmd::SweepHold);
+        }
+    }
+
+    /// The watched slots: Watch's, and C while it is the APRS slot (APRS-16, KISS-9).
+    pub(crate) fn watch_mask(&self) -> u8 {
+        if self.sstv.open {
+            return 1 << self.active; // SSTV-1: paused while the screen is open, whoever asks for the watch
+        }
+        if self.low_power() {
+            return 0; // PWR-24.4: the active slot alone
+        }
+        // Report 19 (Dec 11 2026): in 单槽 + 频谱 the home draws every slot's line, so every slot that is on
+        // listens: the sub channel could transmit but never received, because the watch set (its own setting,
+        // off by default) left it out and the strip then held the chip for the whole band sweep. This layout's
+        // whole point is both channels on one chip, so A and B are in its watch set regardless of the setting
+        // (C stays out unless APRS/KISS holds it: it needs the relay).
+        let home_one = self.set.layout == 1 && self.set.sub_rx && matches!(self.screen, crate::Screen::Home);
+        let set = if home_one { 0b011 } else { [0, 0b011, 0b111][self.watch as usize % 3] };
+        (set | (self.aprs_c() as u8) << aprs::APRS_SLOT) & !self.off // WATCH-2.1
+    }
+
+    /// Reports 11/18: a watched slot on the active slot's own chip, which the strip would otherwise keep from ever
+    /// hearing anything. Muted and off slots don't count: they have nothing to listen for.
+    pub(crate) fn strip_contended(&self) -> bool {
+        let a = self.active;
+        let chip = ferrite_core::freq::band(self.tuned_freq(a)).1;
+        let watch = self.watch_mask();
+        // Report 19: the yield is due when the layout shows a second channel on this chip at all, whether or not
+        // the watch setting names it (the single-slot layout's sub channel is its whole point).
+        (0..SLOTS as u8).any(|s| {
+            s != a
+                && !self.slot_off(s)
+                && (watch & 1 << s != 0 || (self.set.layout == 1 && self.set.sub_rx))
+                && self.mute & 1 << s == 0
+                && ferrite_core::freq::band(self.tuned_freq(s)).1 == chip
+        })
+    }
+
+    /// HOME-15.1: slot `s` is turned off.
+    pub(crate) fn slot_off(&self, s: u8) -> bool {
+        self.off & 1 << s != 0
+    }
+
+    /// HOME-15.4: what an off active slot can't do (PTT, a scan, monitor) is refused with a toast and the refusal
+    /// beep. True when refused.
+    /// SQL-9: SIDE1 on the active slot. A tap latches monitor until tapped again (its card says MON); held alone,
+    /// the squelch is open while it is held ([`App::tick_keys`] closes it at the release, SQL-9.1). The same on
+    /// every screen that doesn't give SIDE1 a job of its own (SQL-9.3).
+    pub(crate) fn monitor_key(&mut self, press: keys::Press) {
+        let a = self.active;
+        match press {
+            keys::Press::Short if !self.sat_open() && self.off_refuse(a) => {} // HOME-15.4 (SAT-25: not the downlink's squelch)
+            keys::Press::Short => {
+                self.monitor ^= 1 << a;
+                let on = self.monitor & 1 << a != 0;
+                self.out.push(RadioCmd::Monitor { slot: a, on });
+                if self.sat_open() {
+                    // SAT-25: on the satellite screen the latch is the downlink's squelch, open to start
+                    self.show_toast(b"Squelch", if on { b"off: downlink open" } else { b"on: SIDE1 opens" }, false);
+                } else {
+                    self.show_toast(b"Monitor", if on { b"on: tap SIDE1 again" } else { b"off" }, false);
+                }
+            }
+            keys::Press::Long if self.monitor & 1 << a == 0 => {
+                self.mon_held = a + 1;
+                self.out.push(RadioCmd::Monitor { slot: a, on: true });
+            }
+            _ => {}
+        }
+    }
+
+    /// SQL-14.1 (ferrite#129): the active slot changed from `old`: a monitor latched on `old` goes off. It held the
+    /// receiver for that slot (the watch kept it open), so the new active slot heard nothing.
+    pub(crate) fn monitor_off_leaving(&mut self, old: u8) {
+        if old != self.active && self.monitor & 1 << old != 0 {
+            self.monitor &= !(1 << old);
+            self.out.push(RadioCmd::Monitor { slot: old, on: false });
+            self.show_toast(b"Monitor off", b"slot changed", false);
+        }
+    }
+
+    pub(crate) fn off_refuse(&mut self, s: u8) -> bool {
+        if !self.slot_off(s) {
+            return false;
+        }
+        self.beep_refused();
+        let mut t = Buf::<16>::new();
+        t.set(b"Slot ");
+        t.push(&[b'A' + s]);
+        t.push(b" is off");
+        self.show_toast(t.as_bytes(), b"* turns it back on", false);
+        true
+    }
+
+    /// The radio-wide settings the Radio task keeps: scan inputs (0 1 6 3, SCAN-22) and the subtone level
+    /// (0 8 10 1, TONE-16).
+    pub(crate) fn send_radio_settings(&mut self) {
+        self.out.push(RadioCmd::ScanTx(self.set.scan_tx));
+        self.out.push(RadioCmd::ToneLevel(self.set.tone_level));
+
+        self.out.push(RadioCmd::BeepVol(self.set.beep_vol.clamp(1, 3)));
+        self.out.push(self.set.mic_gains());
+        self.out.push(RadioCmd::RxLevel(self.set.rx_level())); // 0 8 8 6（Orjux）
+
+        self.out.push(RadioCmd::TxTimeout(self.set.tx_timeout_s() as u16));
+        self.out.push(RadioCmd::Mdc { mode: self.set.mdc_mode, id: self.set.mdc_id });
+        self.send_vox();
+        self.send_tx_tones();
+        self.send_si_opts();
+        self.out.push(RadioCmd::AudioFilters(self.set.audio_filters())); // SND-15
+    }
+
+    /// BCR-32, HF-35 (decision 292): the SI4732's receive settings to the Radio task: FM's AGC (0 2 6 2) and
+    /// seek step, HF mode's AGC and AM bandwidth, and what the region decides (FM de-emphasis and band, MW spacing).
+    pub(crate) fn send_si_opts(&mut self) {
+        self.send_si_opts_wide(false);
+    }
+
+    /// [`App::send_si_opts`], with the FM seek band overridden to the whole 64-108 MHz while the FM page's
+    /// automatic scan runs (`wide` true) and back to the region's band afterwards.
+    pub(crate) fn send_si_opts_wide(&mut self, wide: bool) {
+        use ferrite_core::msg::SiOpts;
+        use ferrite_core::txplan::Region;
+        let r = self.set.region();
+        let americas = r.is_some_and(Region::americas);
+        let mut flags = (self.set.fm_step.min(2)) << 4;
+        if !americas {
+            flags |= SiOpts::DEEMPH_50 | SiOpts::MW_9K;
+        }
+        if r == Some(Region::Japan) {
+            flags |= SiOpts::BAND_JAPAN;
+        }
+        if wide {
+            flags |= SiOpts::BAND_WIDE;
+        }
+        let h = &self.set.hf;
+        let o = SiOpts { fm_agc: self.set.fm_agc, am_agc: h.agc, am_filter: h.am_filter(), flags };
+        self.out.push(RadioCmd::SiOpts(o));
+    }
+
+    /// VOX's level and tail to the Radio task (VOX-2, VOX-5, VOX-13; 0 8 2): level 0 when it is off.
+    pub(crate) fn send_vox(&mut self) {
+        let s = &self.set;
+        let level = if s.vox { s.vox_level.clamp(1, 9) } else { 0 };
+        let tail = settings::VOX_TAILS[s.vox_tail as usize % settings::VOX_TAILS.len()];
+        self.out.push(RadioCmd::Vox { level, tail });
+    }
+
+    /// The Transmit group's tone settings to the Radio task (TONE-5 to TONE-10, VOX-12, DTMF-3, DTMF-8): the
+    /// radio-wide ones and the callsign for CW ID (each slot's end tone and tail go with the slot).
+    pub(crate) fn send_tx_tones(&mut self) {
+        let s = &self.set;
+        self.out.push(RadioCmd::TxTones { phase: s.tail_phase % 4, cw: s.cw_id % 3, sidetone: s.dtmf_sidetone });
+        self.cw_sent = screens::shared::Mix::new().h(&s.callsign).get();
+        let call = s.callsign.as_bytes();
+        for chunk in 0..2u8 {
+            let mut text = [0u8; 5];
+            for (k, t) in text.iter_mut().enumerate() {
+                *t = call.get(chunk as usize * 5 + k).copied().unwrap_or(0);
+            }
+            self.out.push(RadioCmd::CwCall { chunk, text });
+        }
+        self.out.push(RadioCmd::DtmfTiming { ms: s.dtmf_ms.clamp(50, 200), delay_10ms: s.dtmf_delay.min(100) });
+        let len = s.dtmf_id.len.min(crate::data::Dtmf::MAX);
+        self.out.push(RadioCmd::DtmfId { mode: s.dtmf_id_mode % 4, len });
+        for chunk in 0..4u8 {
+            let mut keys = [0u8; 5];
+            for (k, key) in keys.iter_mut().enumerate() {
+                let i = chunk as usize * 5 + k;
+                if i < len as usize {
+                    *key = crate::data::DTMF_CHARS[s.dtmf_id.get(i as u8) as usize];
+                }
+            }
+            self.out.push(RadioCmd::DtmfIdSeq { chunk, keys });
+        }
+        self.send_permit();
+    }
+
+    /// TONE-21: 0 7 5 7's talk permit sequence to the Radio task, a step a command (all 0 ms while it is off), after
+    /// 0 7 5 8's volume (TONE-21.5).
+    pub(crate) fn send_permit(&mut self) {
+        for (i, (hz, ms)) in self.set.permit().into_iter().enumerate() {
+            self.out.push(RadioCmd::PermitStep { i: i as u8, hz, ms });
+        }
+    }
+
+    /// Each slot's end tone and tail again (0 8 8 or 0 8 4 changed, or a channel's own; a slot's full sync
+    /// carries them too).
+    pub(crate) fn send_slot_tones(&mut self) {
+        for slot in 0..SLOTS as u8 {
+            let (end, tail) = self.slot_tones(slot);
+            self.out.push(RadioCmd::SlotParam { slot, param: Param::EndTone, value: end as i32 });
+            self.out.push(RadioCmd::SlotParam { slot, param: Param::Tail, value: tail as i32 });
+        }
+    }
+
+    /// A slot's end tone (an index into `tonegen::END_TONES`, 0 off) and tail elimination (bit 0 receive, bit 1
+    /// transmit), its channel's own over the radio's (TONE-7, TONE-10, decision 86); none on the APRS slot.
+    pub(crate) fn slot_tones(&self, slot: u8) -> (u8, u8) {
+        if self.aprs_slot(slot) {
+            return (0, 0);
+        }
+        let ch = self.slots[slot as usize % SLOTS].ch.filter(|_| !self.slots[slot as usize % SLOTS].vfo_mode);
+        let end = match ch.map_or(0, |c| c.end_tone()) {
+            0 => self.set.end_tone % 7, // 0 off, 1-5 presets, 6 = custom (tonegen::END_TONE_CUSTOM)
+            e => e - 1, // Off, then the presets in 0 8 4's order (7 Custom -> 6)
+        };
+        let tail = match ch.map_or(0, |c| c.tail()) {
+            0 => self.set.tail_mode & 3,
+            1 => 0,
+            _ => 3,
+        };
+        (end, tail)
+    }
+
+    /// CHAN-4: the slot transmits from a receive-only channel (the APRS slot keeps its own frequency).
+    pub(crate) fn rx_only(&self, slot: u8) -> bool {
+        slot < SLOTS as u8
+            && !self.aprs_slot(slot)
+            && self.slot(slot).on_channel()
+            && self.slot(slot).ch.is_some_and(|c| c.flags & crate::chan::FLAG_RX_ONLY != 0)
+    }
+
+    /// The slot's frequency and every setting, to the Radio task (made when popped: [`App::pop_cmd`]).
+    /// TX-36: a slot's VFO tuned onto HF (18-64 MHz) from above it starts transmit on Low, whatever the power was
+    /// (nothing on the radio measures the antenna match; the PA is most at risk there). Retuning within HF keeps
+    /// what the user raised it to. Call after the VFO moved from `from`; true when the power dropped (the caller
+    /// sends the slot).
+    pub(crate) fn hf_starts_low(&mut self, slot: u8, from: Freq10) -> bool {
+        let s = &mut self.slots[slot as usize % SLOTS];
+        let hf = |f: Freq10| f < crate::chan::HF_TOP;
+        let drop = s.vfo_mode && hf(s.vfo) && !hf(from) && s.cfg.power != 0;
+        if drop {
+            s.cfg.power = 0;
+        }
+        drop
+    }
+
+    pub(crate) fn send_slot(&mut self, slot: u8) {
+        self.slots[slot as usize % SLOTS].clar = 0; // VFO-22: a retune clears the clarifier (the Radio task's too)
+        self.out.sync(slot);
+    }
+
+    /// VFO-22: SIDE1 + ◀▶ on home move the active slot's clarifier 100 Hz, within ±2.5 kHz.
+    pub(crate) fn step_clarifier(&mut self, d: i32) {
+        let a = self.active;
+        let s = &mut self.slots[a as usize];
+        s.clar = (s.clar as i32 + d).clamp(-25, 25) as i8;
+        let c = s.clar;
+        self.out.push(RadioCmd::SlotParam { slot: a, param: Param::Clarifier, value: c as i32 * 100 });
+        let mut b = Buf::<16>::new();
+        if c == 0 {
+            b.set(b"off");
+        } else {
+            slot::clar_text(c, &mut b);
+        }
+        self.show_toast(b"Clarifier", b.as_bytes(), false);
+    }
+
+    /// Split on the active slot: transmit on `tx` whatever RX is tuned to (MENU 5's 4th choice). Refused (false,
+    /// with a toast) when TX needs the band relay in the other state from RX (TX-37).
+    pub(crate) fn set_split(&mut self, tx: Freq10) -> bool {
+        let a = self.active;
+        let s = &self.slots[a as usize];
+        if !ferrite_core::txplan::relay_ok(s.cfg().rx_of(s.freq()), tx) {
+            self.relay_toast();
+            return false;
+        }
+        let mut c = *s.cfg();
+        (c.split, c.offset) = (true, tx as i32);
+        if let Err(r) = self.channel_ok(a, c) {
+            self.refusal_toast(r);
+            return false;
+        }
+        self.keep_undo();
+        let c = self.slots[a as usize].cfg_mut();
+        (c.split, c.offset) = (true, tx as i32);
+        self.out.push(RadioCmd::SlotParam { slot: a, param: Param::Split, value: tx as i32 });
+        if self.slots[a as usize].cfg().reverse {
+            self.out.sync(a); // VFO-7: reversed, the receiver listens on the new TX side
+        }
+        self.save_channel(a, None);
+        true
+    }
+
+    /// A repeater shift on the active slot (`shift` 10 Hz, signed; 0 simplex), as MENU 5's knob sets one (its
+    /// [`Item::Offset`] path, with the amount given instead of the band's): split ends, the Radio task is told, a
+    /// channel slot's channel saved (EDIT-4). Refused (false, with a toast) when TX would need the band relay in the
+    /// other state from RX (TX-37). The PC's `slot X offset` (TERM-35, LINK-33).
+    pub(crate) fn set_shift(&mut self, shift: i32) -> bool {
+        let a = self.active;
+        let rx = self.slots[a as usize].freq();
+        let mut c = *self.slots[a as usize].cfg();
+        let was_split = c.split;
+        (c.offset, c.split) = (0, false); // the amount given, not the one kept (VFO-26)
+        let Some((param, value)) = Item::Offset.set(&mut c, (shift.signum() + 3) % 3, shift.abs()) else { return false };
+        if !ferrite_core::txplan::relay_ok(c.rx_of(rx), c.tx_of(rx)) {
+            self.relay_toast();
+            return false;
+        }
+        if let Err(r) = self.channel_ok(a, c) {
+            self.refusal_toast(r);
+            return false;
+        }
+        self.keep_undo();
+        *self.slots[a as usize].cfg_mut() = c;
+        self.out.push(RadioCmd::SlotParam { slot: a, param, value });
+        if was_split {
+            self.out.push(RadioCmd::SlotParam { slot: a, param: Param::Split, value: 0 });
+        }
+        if c.reverse {
+            self.out.sync(a); // VFO-7: reversed, the receiver listens on the new TX side
+        }
+        self.save_channel(a, None);
+        true
+    }
+
+    /// A slot on a channel keeps that channel's rules ([`chfield::check_edit`]) with config `c`; a VFO has none.
+    fn channel_ok(&self, slot: u8, c: SlotCfg) -> Result<(), chfield::Refusal> {
+        let s = &self.slots[slot as usize];
+        match s.ch.filter(|_| s.on_channel()) {
+            Some(ch) => chfield::check_edit(&chan::Channel { cfg: c, ..ch }),
+            None => Ok(()),
+        }
+    }
+
+    /// CHAN-26.2 (ferrite#84): the knob's Mode step `v` (direction `d`) on a channel slot, moved on past the modes
+    /// its frequency doesn't have (an 18-64 MHz channel: FM, NFM, AM), so a step always lands on one it does; `v`
+    /// itself when none does (the refusal says why).
+    fn channel_mode_step(&self, slot: u8, v: i32, d: i32) -> i32 {
+        let cfg = *self.slots[slot as usize].cfg();
+        (0..crate::slot::SLOT_MODES as i32 - 1)
+            .map(|k| v + k * d.signum())
+            .find(|&w| {
+                let mut c = cfg;
+                let _ = Item::Mode.set(&mut c, w, 0);
+                self.channel_ok(slot, c).is_ok()
+            })
+            .unwrap_or(v)
+    }
+
+    /// A channel field's refusal as a toast: its label and why ("Offset", "TX outside 64 to 1000 MHz"); TX-37's
+    /// as [`App::relay_toast`].
+    pub(crate) fn refusal_toast(&mut self, r: chfield::Refusal) {
+        match r.field() {
+            Some(f) => self.show_toast(f.label(false).as_bytes(), r.why_zh().as_bytes(), false),
+            None => self.relay_toast(),
+        }
+    }
+
+    /// TX-37's refusal when a shift or split is set (the full sentence is on the TX refused screen).
+    fn relay_toast(&mut self) {
+        self.show_toast(b"No split TX", b"needs other relay", false);
+    }
+
+    /// Why an item can't be changed on the active slot right now (MENU-14, EDIT-7), if it can't.
+    /// APRS-31: the position a beacon sends: the fixed one (0 6 9) when 0 5 5 4 says so and one is set, else `gps`
+    /// (the receiver's fix; the fixed position standing in for one, GPS-3, only while the receiver is off).
+    pub fn beacon_fix(&self, gps: Option<data::Fix>) -> Option<data::Fix> {
+        // APRS-31: the source Fixed sends the fixed position, fix or not
+        // LINK-72.1 (decision 549): a phone position sent with SEND goes out as it is (Follow the phone)
+        if !(self.set.aprs_fixed && self.set.fixed_on) && gps.is_some_and(|f| f.phone && f.phone_send) {
+            return gps;
+        }
+        // GPS-3.1 (decision 388): another phone position is never beaconed: the fixed position, or none
+        if self.set.aprs_fixed && self.set.fixed_on || gps.is_some_and(|f| f.phone) && self.set.fixed_on {
+            let s = &self.set;
+            return Some(data::Fix { pos: s.fixed, three_d: false, alt_m: s.fixed_alt as i32, speed_kmh: 0, heading: 0, hdop_x10: 0, used: 0, age_s: gpsdata::FIXED_AGE, utc_s: 0, phone: false, phone_send: false });
+        }
+        // APRS-31 (decision 581): the source GPS with the receiver on waits for its fix: the fixed position standing
+        // in for one (GPS-3) isn't sent then (GPS-33 waits, then skips); with the receiver off it stands in as before
+        let gps_on = self.set.gps != settings::GPS_OFF;
+        gps.filter(|f| !f.phone && !(gps_on && f.age_s == gpsdata::FIXED_AGE))
+    }
+
+    pub fn greyed(&self, item: Item) -> Option<&'static str> {
+        let s = &self.slots[self.active as usize];
+        match item {
+            // APRS-19: nothing on the APRS slot changes but its power, which is the APRS power (APRS-19.1)
+            Item::Watch | Item::BatterySave | Item::Channel | Item::Advanced => None,
+            // APRS-19.2: C's own squelch still changes on the APRS slot (ferrite#701)
+            Item::Power | Item::Squelch if self.aprs_slot(self.active) => None,
+            _ if self.aprs_slot(self.active) => Some(self.aprs_holds()),
+            Item::Step if s.on_channel() => Some("VFO only"), // VFO-8
+            Item::Power if self.rx_only(self.active) => Some(chfield::Refusal::RxOnly.why_zh()), // CHAN-4, EDIT-7
+            _ => None,
+        }
+    }
+
+    /// The knob or ◀▶ on a setting: change it live (MENU-16, MENU-19), remember it for undo and Recent.
+    fn change(&mut self, item: Item, d: i32) {
+        if d == 0 || self.greyed(item).is_some() {
+            if let Some(why) = self.greyed(item) {
+                self.show_toast(item.label().as_bytes(), why.as_bytes(), false);
+            }
+            return;
+        }
+        if matches!(item, Item::Channel | Item::Advanced) {
+            return;
+        }
+        let a = self.active;
+        self.keep_undo();
+        match item {
+            Item::Power if self.aprs_slot(a) => {
+                let power = (self.aprs.power as i32 + d).rem_euclid(3) as u8; // APRS-19.1: 0 5 6 3
+                self.edit_aprs(power as i32, |c, v| c.power = v as u8);
+            }
+            Item::Watch => self.put_watch((self.watch as i32 + d).rem_euclid(3) as u8),
+            Item::BatterySave => {
+                self.bsave = (self.bsave as i32 + d).rem_euclid(4) as u8;
+                self.out.push(RadioCmd::BatterySave(level(self.bsave)));
+            }
+            _ => {
+                let rx = self.slots[a as usize].freq();
+                let shift = crate::slot::shift_at(rx, self.set.region());
+                let on_ch = self.slots[a as usize].on_channel();
+                let mut v = item.get(self.slots[a as usize].cfg()).0 + d;
+                if item == Item::Mode && on_ch && d.abs() == 1 {
+                    v = self.channel_mode_step(a, v, d); // CHAN-26.2: past the modes the channel's frequency lacks
+                }
+                let c = self.slots[a as usize].cfg_mut();
+                if item == Item::Squelch && !on_ch && v.rem_euclid(11) == 0 {
+                    v += d.signum(); // a VFO has no "Global": it is the slot's level (SQL-6)
+                }
+                if item == Item::Offset && v.rem_euclid(4) == 3 {
+                    // Turning onto Split keeps today's TX as the split's; OK on it sets another (VFO-16), so the
+                    // knob can go on past it.
+                    let tx = if c.split { c.offset.max(0) as Freq10 } else { (rx as i64 + c.offset as i64).max(0) as Freq10 };
+                    if self.set_split(tx) {
+                        self.show_toast(b"Split:", b"OK sets the TX frequency", false);
+                    }
+                    return;
+                }
+                let (was_split, old) = (c.split, *c);
+                if let Some((param, value)) = item.set(c, v, shift) {
+                    let narrow = c.narrow;
+                    if item == Item::Offset && !ferrite_core::txplan::relay_ok(c.rx_of(rx), c.tx_of(rx)) {
+                        *c = old; // TX-37: a shift that crosses the relay boundary isn't kept
+                        self.relay_toast();
+                        return;
+                    }
+                    let new = *c;
+                    if let Err(r) = self.channel_ok(a, new) {
+                        *self.slots[a as usize].cfg_mut() = old; // a channel's own rules (CHAN-22)
+                        return self.refusal_toast(r);
+                    }
+                    let value = if param == Param::Squelch { self.sq_level(a) as i32 } else { value };
+                    self.out.push(RadioCmd::SlotParam { slot: a, param, value });
+                    if param == Param::Mode {
+                        // VFO-20: the mode is the bandwidth too
+                        self.out.push(RadioCmd::SlotParam { slot: a, param: Param::Bandwidth, value: narrow as i32 });
+                    }
+                    if was_split && param == Param::Offset {
+                        self.out.push(RadioCmd::SlotParam { slot: a, param: Param::Split, value: 0 });
+                    }
+                    if param == Param::Reverse || (new.reverse && matches!(param, Param::Offset | Param::Split)) {
+                        self.out.sync(a); // VFO-7: the receiver moves to (or back from) the input
+                    }
+                }
+                self.save_channel(a, None);
+            }
+        }
+        if self.recent[0] != Some(item) {
+            let keep = self.recent.iter().position(|&r| r == Some(item)).unwrap_or(self.recent.len() - 1);
+            self.recent.copy_within(0..keep, 1);
+            self.recent[0] = Some(item);
+        }
+    }
+
+    /// # on a setting: back to its default (MENU-18).
+    fn reset(&mut self, item: Item) {
+        let cur = match item {
+            Item::Watch => self.watch as i32,
+            Item::BatterySave => self.bsave as i32,
+            _ => item.get(self.slots[self.active as usize].cfg()).0,
+        };
+        let def = match item {
+            Item::Watch | Item::BatterySave => 1,
+            Item::Squelch if self.slots[self.active as usize].on_channel() => 0, // a channel's default: Global
+            _ => item.default_of(),
+        };
+        self.change(item, def - cur);
+    }
+
+    /// The squelch level slot `s` listens with: its own, or the slot's (VFO) level when its channel says Global
+    /// (SQL-6).
+    pub fn sq_level(&self, s: u8) -> u8 {
+        let slot = &self.slots[s as usize];
+        match slot.cfg().squelch {
+            SQ_GLOBAL.. => slot.cfg.squelch.min(9),
+            l => l,
+        }
+    }
+
+    /// SIDE1 + knob / ▲▼: the live level one step up or down, stopping at 0 and 9 (SQL-3). A channel on Global
+    /// moves the slot's level and stays Global.
+    pub(crate) fn step_squelch(&mut self, d: i32) {
+        let a = self.active;
+        let cur = self.sq_level(a) as i32;
+        let to = (cur + d).clamp(0, 9);
+        if to == cur {
+            return;
+        }
+        if self.slots[a as usize].cfg().squelch >= SQ_GLOBAL {
+            self.keep_undo();
+            self.slots[a as usize].cfg.squelch = to as u8;
+            self.out.push(RadioCmd::SlotParam { slot: a, param: Param::Squelch, value: to });
+        } else {
+            self.change(Item::Squelch, to - cur);
+        }
+    }
+
+    /// Remembers the active slot's state before a change, for "* Undo" (EDIT-4, MENU-22): the first change
+    /// of a run keeps it, every change restarts the 5 s.
+    pub(crate) fn keep_undo(&mut self) {
+        let a = self.active;
+        if self.undo.is_none() {
+            let s = &self.slots[a as usize];
+            let ch = s.ch.filter(|_| s.on_channel()).map(|c| ChUndo { num: c.num, tones: c.tones, zone: c.zone, flags: c.flags, rx: c.rx });
+            self.undo = Some(Undo { slot: a, cfg: *s.cfg(), ch, home: self.set.home_ch, watch: self.watch, bsave: self.bsave, until: 0 });
+        }
+        if let Some(u) = &mut self.undo {
+            u.until = self.now.wrapping_add(UNDO_MS);
+        }
+    }
+
+    /// SND-6, INBOX-4: the alert screen sounds its tone each second until OK, when alert tones are on.
+    fn alert_tone(&mut self) {
+        let sounding = matches!(self.screen, Screen::Alert(a) if !a.silenced) && self.set.alert_tones;
+        let sec = (self.now / 1000) as u16 | 0x8000;
+        if sounding && sec != self.alert_beep {
+            self.alert_beep = sec;
+            self.out.push(RadioCmd::Beep { hz: ALERT_HZ, ms: ALERT_MS });
+        }
+    }
+
+    /// VOX-3, as stock's UI mode 0 (0x08025994: any other screen holds VOX): VOX samples only on home, with no
+    /// quick menu up; its own Transmit screen counts as home while VOX holds the key. Every other screen (menus,
+    /// settings, editors, entry, popups, prompts, alerts, setup, the link's and the terminal's screens) blocks it,
+    /// so MENU 0 8 2 can always be reached to turn VOX off.
+    pub fn vox_screen(&self) -> bool {
+        self.qmenu.is_none()
+            && match self.screen {
+                Screen::Home => true,
+                Screen::Transmit(_) => self.vox_on,
+                _ => false,
+            }
+    }
+
+    /// VOX-13, VOX-4: speech from the Radio task keys the active slot as PTT A does, with every PTT check;
+    /// its end (after the tail) releases it. Not on the APRS slot, whose PTT opens compose.
+    fn vox_tick(&mut self, live: &LiveAll, now: u32, store: &impl ChannelStore) {
+        let screen_ok = self.vox_screen();
+        let bits = VOX_SENT | if screen_ok { VOX_SCREEN } else { 0 };
+        if self.vox_bits & (VOX_SENT | VOX_SCREEN) != bits {
+            self.vox_bits = self.vox_bits & VOX_REFUSED | bits;
+            self.out.push(RadioCmd::VoxScreen(screen_ok));
+        }
+        // VOX-3: speech keys only from home; a release always goes through.
+        let voice = live.tx.voice && self.set.vox && !self.aprs_slot(self.active) && (screen_ok || self.vox_on);
+        // TX-35 (TX audit F11): VOX is automatic, so never on an emergency frequency: a toast, not the prompt.
+        // APRS-21.3: nor on the APRS frequency while C is the APRS slot (data only).
+        let emergency = ferrite_core::txplan::emergency(screens::transmit::tx_freq(self, self.active));
+        if voice && !self.vox_on && self.radio.keyed.is_none() && (emergency || self.aprs_voice_gate(self.active)) {
+            if self.vox_bits & VOX_REFUSED == 0 {
+                self.vox_bits |= VOX_REFUSED;
+                self.show_toast(b"No VOX", if emergency { b"emergency frequency" as &[u8] } else { b"APRS frequency" }, false);
+            }
+            return;
+        }
+        if !voice {
+            self.vox_bits &= !VOX_REFUSED;
+        }
+        if voice && !self.vox_on && self.radio.keyed.is_none() {
+            self.vox_on = true;
+            self.virtual_ptt = true;
+            self.key_down(Key::PTT, now, store);
+            self.virtual_ptt = false;
+        } else if !voice && self.vox_on {
+            self.vox_on = false;
+            self.virtual_ptt = true;
+            self.key_up(Key::PTT, now, store);
+            self.virtual_ptt = false;
+        }
+    }
+
+    /// Before a settings-list change (MENU-22): keeps the value shown, unless a run on the same item is open;
+    /// every change restarts the 5 s.
+    pub(crate) fn keep_set_undo(&mut self, p: &[u8], d: i32, was: u32) {
+        let mut path = [0u8; 3];
+        let len = p.len().min(3);
+        path[..len].copy_from_slice(&p[..len]);
+        let same = self.set_undo.is_some_and(|u| u.path == path && u.len as usize == len);
+        if !same {
+            self.set_undo = Some(SetUndo { path, len: len as u8, dir: d.signum() as i8, was, until: 0 });
+        }
+        if let Some(u) = &mut self.set_undo {
+            u.until = self.now.wrapping_add(UNDO_MS);
+        }
+    }
+
+    pub(crate) fn do_undo(&mut self) {
+        if let Some(u) = self.set_undo.take() {
+            screens::groups::undo_setting(self, &u);
+            return self.show_toast("已撤销".as_bytes(), b"", false);
+        }
+        self.undo_slot();
+    }
+
+    fn undo_slot(&mut self) {
+        if let Some(u) = self.undo.take() {
+            let s = &mut self.slots[u.slot as usize];
+            match u.ch {
+                Some(old) if s.on_channel() => {
+                    let from = s.ch.map(|c| c.num).filter(|&n| n != old.num);
+                    if let Some(c) = &mut s.ch {
+                        (c.num, c.zone, c.flags, c.tones, c.rx, c.cfg) = (old.num, old.zone, old.flags, old.tones, old.rx, u.cfg);
+                        s.zone = old.zone;
+                    }
+                    self.set.home_ch = u.home;
+                    self.save_channel(u.slot, from);
+                }
+                _ => *s.cfg_mut() = u.cfg,
+            }
+            self.send_slot(u.slot);
+            if u.watch != self.watch {
+                self.put_watch(u.watch);
+            }
+            if u.bsave != self.bsave {
+                self.bsave = u.bsave;
+                self.out.push(RadioCmd::BatterySave(level(self.bsave)));
+            }
+            self.show_toast("已撤销".as_bytes(), b"", false);
+        }
+    }
+
+    /// Value text for quick rows that aren't slot settings.
+    fn item_text(&self, item: Item, long: bool, b: &mut Buf<16>) {
+        let s = &self.slots[self.active as usize];
+        match item {
+            Item::Watch => b.set(["Off", "A+B", "A+B+C"][self.watch as usize % 3].as_bytes()),
+            Item::BatterySave => {
+                b.clear();
+                if self.bsave == 0 {
+                    b.set(b"Off");
+                } else {
+                    let _ = ufmt::uwrite!(b, "{} 级", self.bsave);
+                }
+            }
+            Item::Channel => b.set(if s.on_channel() { "编辑".as_bytes() } else { "存为信道".as_bytes() }),
+            Item::Advanced => b.set(b">"),
+            Item::Power if self.aprs_slot(self.active) => b.set(["低", "中", "高"][self.aprs.power as usize % 3].as_bytes()),
+            // A channel on Global: the level in use; "Global (4)" where there is room.
+            Item::Squelch if s.cfg().squelch >= SQ_GLOBAL => {
+                b.clear();
+                let l = self.sq_level(self.active);
+                let _ = if long { ufmt::uwrite!(b, "全局 ({})", l) } else { ufmt::uwrite!(b, "{}", l) };
+            }
+            _ => item.text(s.cfg(), long, b),
+        }
+    }
+
+    fn is_default(&self, item: Item) -> bool {
+        match item {
+            Item::Watch => self.watch == 1,
+            Item::BatterySave => self.bsave == 1,
+            Item::Channel | Item::Advanced => true,
+            Item::Power if self.aprs_slot(self.active) => self.aprs.power == aprs::AprsCfg::DEFAULT.power,
+            Item::Squelch if self.slots[self.active as usize].on_channel() => {
+                self.slots[self.active as usize].cfg().squelch >= SQ_GLOBAL
+            }
+            _ => item.get(self.slots[self.active as usize].cfg()).0 == item.default_of(),
+        }
+    }
+}
+
+fn level(b: u8) -> Level {
+    [Level::Off, Level::L1, Level::L2, Level::L3][b as usize % 4]
+}
+
+/// `now` has reached `t` (wrapping ms).
+pub(crate) fn after(now: u32, t: u32) -> bool {
+    now.wrapping_sub(t) as i32 >= 0
+}
+
+#[cfg(test)]
+mod tests;
+
+impl App {
+    /// Orjux beta43 / DEC-25（CW 解码）：开启后且不在低功耗、APRS/KISS/寻呼未占用音频采集时运行。
+    pub fn cw_wanted(&self) -> bool {
+        self.set.cw_rx && !self.low_power() && !self.aprs_decoding() && self.aprs_holder() != Some(crate::aprs::Holder::Pager)
+    }
+}
