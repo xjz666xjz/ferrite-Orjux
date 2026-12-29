@@ -15,7 +15,7 @@ use crate::panel::Panel;
 /// Pixels in one band: 240 x 4.  0.9.9's static data left the 96 KB RAM 22.8 KB for the stack, and the UI's deepest
 /// path with 8-row bands (24.4 KB) ran into the statics: four rows cut both the band and the recording buffer below
 /// it, leaving room for the guard.
-pub const BAND_PX: usize = 960;
+pub const BAND_PX: usize = 480; // 0.9.19-beta46: 2 rows (240x2) frees ~2 KB stack for the boot path with SPI fonts
 
 /// One band: what the drawing code sees as the panel. Pixels outside the band are dropped; on the host's pass for
 /// text hints (`fwd`), windows and hints go to the real panel and pixels nowhere.

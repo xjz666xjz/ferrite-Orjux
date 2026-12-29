@@ -214,6 +214,8 @@ pub(crate) fn text_row(line: &mut [u16], lut: &[u16; 16], s: &[u8], f: &Font4, x
     // Coverage (0-15) lives in `line` itself until the LUT pass: saves a 240-byte stack array on every row.
     line.fill(0);
     let mut grow = [0u8; RLE_W];
+    // 0.9.19-beta46: one shared 512-byte glyph buffer for the whole row (was one local per branch).
+    let mut gbuf = [0u8; 512];
     let mut pen = x;
     for (k, c) in Chars(s).enumerate() {
         // One lookup a line: `Font4::glyph` binary-searches the SPI code table for a Chinese glyph, and
@@ -237,11 +239,10 @@ pub(crate) fn text_row(line: &mut [u16], lut: &[u16; 16], s: &[u8], f: &Font4, x
             // wider if the font is bold.
             let gy2 = gy / sc;
             if gy2 >= 0 && gy2 < g.h as i32 {
-                let mut cbuf = [0u8; 512];
-                let bits: &[u8] = if k < LINE_CACHE {
+                                let bits: &[u8] = if k < LINE_CACHE {
                     if rle.cjk_len[k] == 0 {
-                        let n = f.glyph_bytes(&g, &mut cbuf).min(rle.cjk[k].len());
-                        rle.cjk[k][..n].copy_from_slice(&cbuf[..n]);
+                        let n = f.glyph_bytes(&g, &mut gbuf).min(rle.cjk[k].len());
+                        rle.cjk[k][..n].copy_from_slice(&gbuf[..n]);
                         rle.cjk_len[k] = (n + 1) as u8;
                         &rle.cjk[k][..n]
                     } else {
@@ -249,8 +250,8 @@ pub(crate) fn text_row(line: &mut [u16], lut: &[u16; 16], s: &[u8], f: &Font4, x
                         &rle.cjk[k][..n]
                     }
                 } else {
-                    let n = f.glyph_bytes(&g, &mut cbuf);
-                    &cbuf[..n]
+                    let n = f.glyph_bytes(&g, &mut gbuf);
+                    &gbuf[..n]
                 };
                 let wy = g.w as usize;
                 if bits.is_empty() {
@@ -279,13 +280,12 @@ pub(crate) fn text_row(line: &mut [u16], lut: &[u16; 16], s: &[u8], f: &Font4, x
         if gy >= 0 && gy < g.h as i32 && f.rle {
             let (mut p, mut d) = if k < RLE_CHARS { (rle.at[k] as usize, rle.done[k] as i32) } else { (0, 0) };
             let w = (g.w as usize).min(RLE_W);
-            let mut bbuf = [0u8; 512];
-            let n = f.glyph_bytes(&g, &mut bbuf);
+                        let n = f.glyph_bytes(&g, &mut gbuf);
             if n == 0 {
                 pen += g.adv as i32;
                 continue;
             }
-            let bits = &bbuf[..n];
+            let bits = &gbuf[..n];
             crate::prof::count(crate::prof::ROWS_DECODED, (gy + 1 - d).max(0) as u32);
             crate::prof::count(crate::prof::ROWS_DRAWN, 1);
             while d <= gy {
@@ -305,13 +305,12 @@ pub(crate) fn text_row(line: &mut [u16], lut: &[u16; 16], s: &[u8], f: &Font4, x
                 }
             }
         } else if gy >= 0 && gy < g.h as i32 {
-            let mut bbuf = [0u8; 512];
-            let n = f.glyph_bytes(&g, &mut bbuf);
+                        let n = f.glyph_bytes(&g, &mut gbuf);
             if n == 0 {
                 pen += g.adv as i32;
                 continue;
             }
-            let bits = &bbuf[..n];
+            let bits = &gbuf[..n];
             let wy = g.w as usize;
             for i in 0..g.w as i32 {
                 let px = pen + g.x as i32 + i;
