@@ -383,7 +383,7 @@ dependencies = [
 
 [[package]]
 name = "ferrite"
-version = "0.9.19-beta9"
+version = "0.9.19-beta10"
 dependencies = [
  "bk4829",
  "cortex-m",
@@ -411,7 +411,7 @@ dependencies = [
 
 [[package]]
 name = "ferrite-app"
-version = "0.9.19-beta9"
+version = "0.9.19-beta10"
 dependencies = [
  "ferrite-core",
  "ferrite-fuzzkit",
@@ -424,11 +424,11 @@ dependencies = [
 
 [[package]]
 name = "ferrite-checks"
-version = "0.9.19-beta9"
+version = "0.9.19-beta10"
 
 [[package]]
 name = "ferrite-core"
-version = "0.9.19-beta9"
+version = "0.9.19-beta10"
 dependencies = [
  "esftx",
  "ferrite-fuzzkit",
@@ -444,11 +444,11 @@ dependencies = [
 
 [[package]]
 name = "ferrite-fuzzkit"
-version = "0.9.19-beta9"
+version = "0.9.19-beta10"
 
 [[package]]
 name = "ferrite-radio"
-version = "0.9.19-beta9"
+version = "0.9.19-beta10"
 dependencies = [
  "bk4829",
  "ferrite-core",
@@ -459,7 +459,7 @@ dependencies = [
 
 [[package]]
 name = "ferrite-reader"
-version = "0.9.19-beta9"
+version = "0.9.19-beta10"
 dependencies = [
  "cortex-m",
  "cortex-m-rt",
@@ -478,7 +478,7 @@ dependencies = [
 
 [[package]]
 name = "ferrite-restorer"
-version = "0.9.19-beta9"
+version = "0.9.19-beta10"
 dependencies = [
  "cortex-m",
  "cortex-m-rt",
@@ -499,7 +499,7 @@ dependencies = [
 
 [[package]]
 name = "ferrite-sim"
-version = "0.9.19-beta9"
+version = "0.9.19-beta10"
 dependencies = [
  "ferrite-app",
  "ferrite-core",
@@ -512,7 +512,7 @@ dependencies = [
 
 [[package]]
 name = "ferrite-sim-web"
-version = "0.9.19-beta9"
+version = "0.9.19-beta10"
 dependencies = [
  "ferrite-core",
  "ferrite-sim",
@@ -520,7 +520,7 @@ dependencies = [
 
 [[package]]
 name = "ferrite-store"
-version = "0.9.19-beta9"
+version = "0.9.19-beta10"
 dependencies = [
  "ferrite-app",
  "ferrite-core",
@@ -530,7 +530,7 @@ dependencies = [
 
 [[package]]
 name = "ferrite-ui"
-version = "0.9.19-beta9"
+version = "0.9.19-beta10"
 dependencies = [
  "ferrite-core",
  "ufmt",
