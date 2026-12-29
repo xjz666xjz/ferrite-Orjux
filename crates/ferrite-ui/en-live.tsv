@@ -1,0 +1,684 @@
+73，再见	Ok, see you
+上北下南	North up
+不允许	Not allowed
+不在允许频段	Not in region
+中	Mid
+中心	centre
+中继	Repeater
+串口	Cable port
+串口日志	Cable log
+主题	Theme
+主题·背光	Theme·Light
+也设发亚音？	Set the TX tone too
+事件	Event
+事件记录	Event log
+事件详情	Event detail
+亚音	Tone
+亚音已保存	Tone saved
+亚音搜索	Tone search
+亚音电平	Subtone level
+亚音门	Tone gate
+亮度	Brightness
+仅信道模式	Channel-only mode
+仅接收	RX only
+仅本次扫描	this scan only
+从不	Never
+仰角·抬高	Elevation · tilt up
+任意键	Any key
+休眠定时	Sleep timer
+优先检查	Priority check
+位置	Position
+位置·时区	Pos·Time
+位置来源	Position source
+低	Low
+低功耗模式	Low Power Mode
+你	You
+你在哪？	Where are you?
+你的	yours
+侧键 1	Side 1
+侧音	Sidetone
+保持直连	stays direct
+保留	Keep
+信号表	S-meter
+信标	Beacon
+信标与消息功率	Beacon and message power
+信标关	Beacon off
+信标备注	Beacon comment
+信标开关	Beacon on/off
+信道	Channels
+信道号	Channel number
+信道显示	Channel shows
+倒频	Reverse
+假	false
+停止守听	Watch off
+停留时间	Pause time
+允许	Allowed
+先关机了	QRT for now
+全段扫描	Scan all
+全部已读	Mark all read
+全部清空	Clear all
+公制	Metric
+公里	km
+关	Off
+关于	About
+关闭	Close
+写	Write
+写入完成	Write done
+写消息	Write a message
+出厂	factory
+分区	Zone
+分区·广播	Zones·Broadcast
+分区名称	Zone name
+分区已满	Zone full
+刚刚	now
+判定依据	Decided by
+别名	Aliases
+到达提示音	Arrival tone
+前 40	Top 40
+前往	Go there
+前往航点	Go to waypoint
+剪切	Cut
+功率	Power
+功能	Function
+匹配	Matches
+区域	Areas
+区域码	Location codes
+升起	Rises
+升起前提醒	Alarm before it rises
+单位	Units
+卫星	Satellites
+参与扫描	In scans
+发射	TX
+发射延迟	TX delay
+发射时	On transmit
+发射电平	TX level
+发射超时	TX timeout
+发射锁定	TX locked
+发布	Issued
+发往	To
+发送	Send
+发送已停止	Sending stopped
+取自校准	From calibration
+可发频段	TX windows
+台站	Station
+台站·信标	Sta·Beacon
+名称	Name
+听到的	Heard
+启动画面	Boot screen
+呼号	Callsign
+呼号与标识	Callsign and ID
+命中	Hits
+唤醒方式	Wake on
+回听你发出的数字	Hear the digits you send
+回复	Reply
+回电给我	Call me
+固定位置	Fixed position
+地址码过滤	Capcode filter
+坐标	Coordinates
+塔台	Tower
+声音	Sounds
+备注	Comment
+复制	Copy
+天气	Weather
+天气警报	Weather alerts
+失败	failed
+好	Good
+守听	Watch
+守听暂停	Watch paused
+完成	Done
+官方	official
+寻呼关	Pager off
+寻呼开	Pager on
+寻呼时隙	Pager slot
+寻呼机	Pager
+寻呼码	Capcode
+寻呼设置	Pager settings
+寻呼页	Pages
+尚无时间	No clock yet
+尚未定位	No fix yet
+尚未收到	Nothing received yet
+尚未收到任何信号	Nothing heard yet
+尚未收到台站	No stations heard yet
+尚未添加信道	No channels yet
+尚未读取	Not read yet
+尾音	Tail
+尾音消除	Tail removal
+工具	Tools
+差	Bad
+已停止	stopped
+已停止提醒	stopped the alarm
+已取消写入	Write cancelled
+已拦截	Refused
+已收到	Received
+已收寻呼，新的在前	Pages heard, newest first
+已暂停	paused
+已确认	acked
+已设收亚音，是否也设发亚音？	RX set. Set the TX tone too
+已跳过	Skips
+布局	layout
+带宽	Bandwidth
+广播	broadcast
+应用	Apply
+度分	DDM
+度分秒	DMS
+开	On
+开机以来无记录	Nothing since power-on
+开机以来未发信标	No beacons sent since power-on
+开机文字	Power-on text
+弹窗	Popups
+当前	Now
+当前不可用	Not possible now
+快捷	Quick
+快捷消息	Quick messages
+恢复	Resume
+我们	We
+我们的	ours
+打开	open
+打开频谱	Open band scope
+扩展发射	Extend TX
+扫描	Scan
+扫描中跳过	skipped in scans
+扫描列表	ScanLists
+扫输入	Scan inputs
+扫速	Sweep speed
+扬声器	Speaker
+扬声器静音	Mute speaker
+扬声器麦	spkmic
+找出对方在用的亚音	Find the CTCSS or DCS in use
+抄收了，谢谢	QSL, thanks
+报文	Messages
+报文提示音	Message sound
+报文音量	Message volume
+拨号器	Dialer
+挂尾	Hang
+指向	Point
+指示灯	LEDs
+按 # 看帮助	Press # for help
+按住3	hold 3
+按住4	hold 4
+按住7	hold 7
+按住9	hold 9
+按住菜单	Hold MENU
+按罗盘方位	On a compass
+按距离排序	Sort by distance
+按键·关于	Keys·About
+按键与锁定	Keys and lock
+按键已全锁	All keys locked
+按键测试	Key test
+按键音	Key beep
+接收	RX
+提示音关	Beep off
+提示音开	Beep on
+提示音量	Beep volume
+提醒	Alarm
+插入	Insert
+搜索	Seek
+收亚音	RX tone
+收听	Listen
+数字中继	Digipeat
+文字频率	Text rate
+新	new
+新信道防占线	Busy lockout default
+新建分区	new zone
+方位角·指向	Azimuth · point to
+方向	Direction
+旋钮	Knob
+无	Nothing
+无亚音	No tone
+无位置	No position
+无信道	No channel
+无分区	No zones
+无分频发射	No split TX
+无卫星	No satellites
+无可发送内容	Nothing to send
+无可用选项	No options
+无可跳过项	Nothing to skip
+无定位时使用	Used when there is no fix
+无应答	No answer
+无文字	No text
+无此事件	No such event
+无此台站	No such station
+无此消息	No such message
+无此航点	No such waypoint
+无此项	No item
+无此预设	No such preset
+无法发射	Can't transmit
+无联系人	No contacts
+无记录	Nothing logged
+无词	No word
+无跳过项	Nothing skipped
+无远程	No remote
+无远程发射	No remote TX
+时区	Time zone
+时钟	Clock
+显示	Display
+暂停	pause
+暂无	None yet
+暂无命中	No hits yet
+暂无寻呼	No pages yet
+暂无消息	No messages
+暂无过境	No passes yet
+暂时无法开始	Can't start yet
+最低	Min
+最低过境	Lowest pass
+最近列表	Recent List
+最近命中	Last hits
+最近无记录	Nothing recent
+最近航点	Nearest waypoint
+最高	Max
+未保存	Not saved
+未保存台站	No stations saved
+未删除	Not deleted
+未发送	Not sending
+未安装	Not installed
+未定位	No fix
+未定位，请设 0 6 9	No GPS fix, set 0 6 9
+未校验	Not checked
+未测量	Not measured
+未设主信道	No home channel
+未设呼号	No callsign
+未设置	Not set
+未设范围预设	No range presets
+未连接	Not connected
+未送达	Not sent
+本台	My station
+本地分区	Local zone
+本地时间	Local time
+来源	Source
+来自	From
+来自太阳	From the sun
+松开完成	Release: done
+某地天气	Weather for a place
+柱状	Bars
+标记	Marker
+校准	Trims
+校验	Checks
+格数	Bars
+检查	Checks
+模式	Mode
+模糊度	Ambiguity
+正在发亚音	Tone sounding
+正在扫描亚音…	Listening for CTCSS and DCS
+此处无信道	No channels here
+此处无定位	No GPS fix here
+此处无选项	No options here
+步进	Step
+气象台	Weather service
+波段之间	Between bands
+波特率	Baud
+浅色	Light
+测试	Test
+测试卡	Test card
+浏览	Browse
+消息	Messages
+深色	Dark
+添加中继	Add a repeater
+滤波	Filter
+瀑布行	Waterfall row
+状态	Status
+用作固定位置	Use as fixed position
+用户校准	User trims
+电台监听	Radio monitor
+电平	Levels
+登山口	Trailhead
+监听	Monitor
+监听中…	Listening...
+监视	Watch
+监视·恢复	Watch·Resume
+目标	Target
+直连	Direct
+直频	Simplex
+相位	Phase
+省电	Power saving
+省电模式	Battery Save
+真	true
+移出跳过表	Unskip
+空	Empty
+空发	Dry TX
+空间不足	No room
+立即发信标	Beacon now
+立即发信标／完成	Beacon now / done
+符号	Symbol
+等待	Wait
+粘贴	Paste
+精确	Exact
+系统	System
+级别	Level
+终端配色	Terminal colour
+结束	End
+结束音	End tone
+绕回全局	wraps to Global
+继续	Continue
+继续扫描	Resume
+编号	Number
+编辑分区	Zone editor
+网格	Grid
+网格坐标	Grid square
+联系人	Contact
+联系人名	Contact name
+联系人呼号	Contact callsign
+联系人已保存	Contact saved
+背光	Backlight
+自动	Auto
+自动低于	Auto below
+自动关机	Auto power off
+自动回复	Auto reply
+自动锁键	Auto lock
+自定义路径	Custom path
+至	Until
+航向	Course
+航点	Waypoint
+航空频段	Airband
+芯片	The chip
+范围预设	Range presets
+菜单	Menu
+菜单超时	Menu timeout
+蓝牙	Bluetooth
+表盘	Watch
+被…停止	stopped by
+视野内无卫星	No satellites in view
+解码	Decode
+解码记录	Decode log
+触发	Trigger
+警告	Warning
+警报	Alert
+警报提示音	Tones for alerts
+警报音	Alert tones
+记忆	Memories
+设置与重置	Setup and reset
+试试	Try
+话音之后	After voice TX
+语音	Voice
+请按键	Press a key
+起始延迟	Start delay
+超时	Timeout
+超时·呼号	T-O·ID
+距此处	from here
+距离升起	Rises in
+跟随	Follow
+跨段中继	Crossband repeater
+路径	Path
+跳过	skip
+跳过表	Skip list
+跳过表为空	No skip list
+轨迹	Plot
+输入	Type
+过境	Passes
+过长	Too long
+返回到	Return to
+连接	Connections
+连接状态	Link status
+选择	Choose
+选择亚音	Tone picker
+选项	Options
+通话	Talk
+通话后发信标	Beacon after you talk
+通过	Passed
+速度	Speed
+遥测	Telemetry
+采用收到的亚音	Use heard
+重置	Reset
+重跑初始设置	Run setup again
+键盘灯	Key light
+长按	Hold
+门限	Thresholds
+附近最强信号	Strongest nearby signal
+静噪	Squelch
+静音	Silence
+非业余频段	Not amateur
+非值班	Off duty
+页	Page
+顶部	TOP
+频段	Band
+频率	Frequency
+频率计	Counter
+频谱	Scope
+频谱·卫星	Scope·Sat
+频谱中心	Scope centre
+频谱已开	Scope on
+频谱暂停	Scope paused
+频谱设置	Scope settings
+马上到	On my way
+高	High
+高度	Altitude
+高级	Advanced
+高级静噪	Advanced squelch
+麦克风增益	Mic gain
+语言	Language
+中文	Chinese
+中文或 English，重启后生效。	Chinese or English; a restart applies it.
+菜单	Menu
+1 秒后重置	Reset in 1 s
+1 级	Level 1
+2 秒后重置	Reset in 2 s
+2 级	Level 2
+3 级	Level 3
+200 MHz 锁定	200 MHz lock
+885 即 88.5 Hz；可输 60~260 Hz	885 means 88.5 Hz; 60-260 Hz OK
+APRS 与信标关闭	APRS and beacon off
+APRS 优先	APRS first
+APRS 信标	APRS beacon
+APRS 台站	APRS station
+APRS 听到的	APRS heard
+APRS 已发	APRS sent
+APRS 报文	APRS messages
+APRS 时隙	APRS slot
+APRS 暂时关闭	APRS off for now
+APRS 模式	APRS mode
+APRS 模式关	APRS off
+APRS 模式开	APRS on
+APRS 模式恢复	APRS back on
+APRS 设置	APRS settings
+APRS 跟踪	APRS track
+APRS 路径	APRS path
+APRS 通信	APRS comms
+APRS 频率	APRS freq
+APRS 频率（MHz）	APRS freq (MHz)
+APRS，守听中	APRS, listening
+CW 标识	CW ID
+CW　数据　语音	CW  Data  Voice
+DTMF 已保存	DTMF saved
+DTMF 序列	DTMF string
+DTMF 拨号	DTMF dial
+DTMF 记忆	DTMF memories
+DTMF 记忆名	DTMF memory name
+GPS 与时间	GPS and time
+GPS 位置	GPS position
+GPS 关	GPS off
+GPS 卫星	GPS sats
+GPS 定位	GPS fix
+GPS 未开	GPS not on
+GPS 设置	GPS settings
+HF 锁定	HF lock
+ISS 下行	ISS downlink
+Mic-E 有误	Mic-E bad
+POCSAG 寻呼	POCSAG pager
+S1 短按	S1 short
+S1 长按	S1 long
+S2 短按	S2 short
+S2 长按	S2 long
+SPI 闪存	SPI flash
+SSTV 已停	SSTV stopped
+SSTV 已发	SSTV sent
+UHF 锁定	UHF lock
+VFO/信道互抄	VFO/channel copy
+VHF 与 UHF 双芯片	VHF and UHF two chips
+VHF 锁定	VHF lock
+· 按 PTT 通话	· PTT to talk
+下一个	Next
+不在 HF 模式	Not in HF mode
+主屏	Home
+主页信道	Home channel
+互抄	Copy
+仅接收固件	RX-only firmware
+你的呼号	Your callsign
+保存	Save
+保持	Hold
+信箱	Mailbox
+修改	Edit
+偏移	Offset
+停止	Stop
+全部完成	All done
+全部恢复默认	Reset all to defaults
+其他	Other
+写信	Write
+切片页	Slice page
+删除	Delete
+删除全部报文	Delete all messages
+删除报文	Delete message
+删除此信道？	Delete this channel?
+到达警报	Arrival alert
+加拿大	Canada
+单槽 + 频谱	One slot + scope
+占空 18%	Duty 18%
+占空 20%	Duty 20%
+占空 38%	Duty 38%
+即将	Soon
+反转	Invert
+发射亚音	TX tone
+发射功率	TX power
+取消	Cancel
+取自 GPS	From GPS
+只能给侧键	Side keys only
+否	No
+复制到 VFO	Copy to VFO
+复制到 VFO？	Copy to VFO?
+复制到槽位	Copy to slot
+外观	Look
+夜间红	Night red
+天气警报（SAME）	Weather alert (SAME)
+存为信道	Save as channel
+安装时 CRC 校验	CRC check on install
+完整菜单	Full menu
+定位	Fix
+寻呼	Paging
+寻呼频率（MHz）	Pager freq (MHz)
+就绪	Ready
+差频	Split
+已删除	Deleted
+已安装	Installed
+已撤销	Undone
+常开	Always on
+开始	Start
+开机与解锁	Power-on and unlock
+开机时	At power-on
+快捷设置	Quick settings
+快捷键	Shortcuts
+手动锁	Manual lock
+执行	Do it
+扫描中	Scanning
+按住 # 3 秒重置	Hold # 3 s to reset
+按键功能	Key function
+换功能	Change function
+接收亚音	RX tone
+撤销	Undo
+改名	Rename
+改名称	Rename
+改编号	Renumber
+数字长按 · 侧键短按/长按	Digit long · side short/long
+文字	Text
+文橘	Wenju
+新建	New
+新西兰	New Zealand
+无 DTMF	No DTMF
+无 RDS	No RDS
+日光	Daylight
+日本	Japan
+时间	Time
+是	Yes
+显示、声音、电源	Display, sound, power
+更多	More
+最近	Recent
+未开 VOX	VOX off
+未测	Not tested
+未读取	Not read
+机主卡	Owner card
+构建作者	Build author
+标志	Flag
+模式：SIDE2 切换	Mode: SIDE2 switches
+欧洲	Europe
+正常	Normal
+每 {} 秒	every {} s
+波段	Band
+海事	Marine
+海里	nmi
+添加网格	Add grid
+清空听到列表	Clear heard list
+清空记录	Clear log
+清除	Clear
+澳大利亚	Australia
+版本	Version
+状态页	Status page
+用 CW 发呼号	CW your callsign
+由 GPS 定	By GPS
+电量过低	Battery low
+监视 + 活动	Watch + activity
+监视与扫描	Watch and scan
+监视开关	Watch switch
+确认	Confirm
+禁发	TX off
+移动	Mobile
+空闲	Idle
+等待中	Waiting
+组	Group
+终端	Terminal
+编辑	Edit
+美国	United States
+航空	Air
+英制	Imperial
+英国	United Kingdom
+蓝牙关	Bluetooth off
+蓝牙已连	Bluetooth linked
+蓝牙开	Bluetooth on
+行	Row
+解码与警报	Decode and alerts
+解码设置	Decode settings
+记录	Log
+设定	Set
+设置	Settings
+调谐	Tune
+赛博朋克	Cyberpunk
+转到 VFO	Go to VFO
+软件	Software
+载入SSB	Load SSB
+输入并发送 DTMF	Type and send DTMF
+追踪	Track
+重置电台？	Reset the radio?
+锁定：MCU 自检	Lock: MCU self-test
+锁定：校准	Lock: calibration
+锁键	Lock keys
+附近	Nearby
+隐藏	Hide
+需要 GPS 定位	Needs a GPS fix
+静噪·按 PTT 通话	Squelch · PTT to talk
+分支版本	Unofficial build
+页签	Tab
+频率（MHz）	Freq (MHz)
+默认	Default
+长按	Hold
+自检	Checks
+SSB 补丁	SSB patch
+版本	Version
+分支版本	Unofficial build
+
+发射后停留	TX pause
+低电暂停	Paused: low power
+KISS 接管	KISS holds it
+卫星页暂停	Paused: satellite screen
+HF 暂停	Paused: HF mode
+APRS 与 KISS 已停	APRS and KISS stopped
+蓝牙未开	Bluetooth off
+背光到时后先变暗，不直接熄灭。	After the backlight time the screen dims first instead of going dark.
+变暗后过多久完全熄灭。	How long after dimming the screen goes dark.
+切掉话音里的低频闷声。	Cuts the low rumble from your voice.
+发射预加重：高音更清楚。	Transmit pre-emphasis: clearer highs.
+切掉接收里的低频噪声。	Cuts low-frequency noise on receive.
+接收去加重：话音还原自然。	Receive de-emphasis: natural voice.
+PTT B 键：发射 B 信道，或打开快捷菜单。	The PTT B key: transmits slot B, or opens the quick menu.
+四位 16 进制，发射时带着	Four hex digits, sent with every PTT.
+先打 1-4 位	Type 1 to 4 digits
+2/3 连按出 A-F	Tap 2 or 3 again for A-F
+数字键打差频(kHz)，旋钮换方向	Digits type the offset (kHz); the knob turns its direction
+四位 16 进制。OK 直接打数字和 A-F，旋钮一位一位 ±1。	Four hex digits: OK types digits and A-F, the knob steps ±1.
+频偏	Deviation
+报文摆幅大小；功率在 0 5 6 3。	How wide your packets swing; power is 0 5 6 3.
