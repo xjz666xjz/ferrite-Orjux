@@ -131,7 +131,7 @@ fn cached_plain_bytes(f: &Font4, off: u32, n: usize, buf: &mut [u8]) -> bool {
 /// drawn, and a Chinese screen redrew thousands of rows.  With the answer in RAM a row costs no bus time at
 /// all, which is what made the menus and the quick settings feel like they loaded after every key.
 /// 128 slots: a screenful of text is 100-150 distinct characters.
-const LOOKUP_SLOTS: usize = 48; // Orjux 0.9.19-beta4: 64 -> 48 与上面的字形缓存一起让出 660 B 静态 RAM，恢复 F403A 启动栈
+const LOOKUP_SLOTS: usize = 32; // Orjux 0.9.19-beta4: 64 -> 32；原 48 配合 & (N-1) 实际只用到 32 槽，改 32 后容量不变、直读全部槽位
 /// The slot's key: the font that asked (`Font4` address >> 4) and the code point.
 static LOOKUP_FONT: [AtomicU32; LOOKUP_SLOTS] = [const { AtomicU32::new(0) }; LOOKUP_SLOTS];
 static LOOKUP_CODE: [AtomicU32; LOOKUP_SLOTS] = [const { AtomicU32::new(0) }; LOOKUP_SLOTS];

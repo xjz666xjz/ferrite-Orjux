@@ -18,10 +18,14 @@ pub const HANG: u32 = 1;
 /// the readback's `restart` line.
 pub const STACK: u32 = 2;
 
-/// [MAGIC, pc (0: none known), restarts in a row, a check word]. The stock bootloader runs between the reset and
-/// Ferrite and uses RAM of its own: a record it overwrote fails the check and reads as no record.
+include!(concat!(env!("OUT_DIR"), "/build_tag.rs"));
+
+/// [MAGIC, pc (0: none known), restarts in a row, a check word, build tag]. The stock bootloader runs between the
+/// reset and Ferrite and uses RAM of its own: a record it overwrote fails the check and reads as no record. The build
+/// tag makes a record written by an older firmware (e.g. a broken build flashed over through the bootloader, which
+/// does not clear RAM) read as no record too.
 #[link_section = ".uninit.RESTART"]
-static mut REC: MaybeUninit<[u32; 4]> = MaybeUninit::uninit();
+static mut REC: MaybeUninit<[u32; 5]> = MaybeUninit::uninit();
 
 /// This start's restart, for the UI task (SAFE-8.2): 0 none, [`HANG`], or the fault's address (the high bit set
 /// when it is unknown); and the restarts in a row.
@@ -91,13 +95,15 @@ fn check(pc: u32, n: u32) -> u32 {
 fn read() -> Option<(u32, u32)> {
     // SAFETY: plain words in RAM, reached only through these volatile accesses (interrupts are off at start-up and
     // in the fault path; the settle clear writes from thread mode alone).
-    let r = unsafe { read_volatile(addr_of!(REC) as *const [u32; 4]) };
-    (r[0] == MAGIC && r[3] == check(r[1], r[2])).then_some((r[1], r[2]))
+    let r = unsafe { read_volatile(addr_of!(REC) as *const [u32; 5]) };
+    (r[0] == MAGIC && r[4] == BUILD_TAG && r[3] == check(r[1], r[2])).then_some((r[1], r[2]))
 }
 
 fn write(pc: u32, n: u32) {
     // SAFETY: as in `read`.
-    unsafe { write_volatile(addr_of_mut!(REC) as *mut [u32; 4], [MAGIC, pc, n, check(pc, n)]) }
+    unsafe {
+        write_volatile(addr_of_mut!(REC) as *mut [u32; 5], [MAGIC, pc, n, check(pc, n), BUILD_TAG])
+    }
 }
 
 /// The fault path: the address kept with the count; whether to restart (false: the radio stays stopped).

@@ -78,6 +78,7 @@ static DUP: [(u16, u16, u16); 5] = [
     (58293, 0, 32409),
 ];
 
+#[cfg(not(target_os = "none"))]
 static ZLEN: [u8; 906] = [
     15, 6, 12, 23, 21, 21, 6, 16, 14, 6, 6, 12, 9, 10, 12, 6, 10, 24, 6, 6, 15, 18, 12, 3,
     6, 6, 6, 18, 6, 13, 6, 18, 6, 10, 11, 9, 6, 9, 15, 9, 9, 16, 6, 12, 9, 11, 9, 6,
@@ -169,6 +170,12 @@ pub fn body() -> &'static [u8] {
     ZH
 }
 
+/// 宿主（模拟器/mkparts）：紧跟在 ZH 后的 906 字节长度表，固件从 SPI 同一块区域读取。
+#[cfg(not(target_os = "none"))]
+pub fn lens() -> &'static [u8] {
+    &ZLEN
+}
+
 fn orig(s: &[u8]) -> &'static [u8] {
     unsafe { core::slice::from_raw_parts(s.as_ptr(), s.len()) }
 }
@@ -199,7 +206,7 @@ fn zh_part_ok() -> bool {
             let mut h = [0u8; ferrite_core::part::HEADER];
             let ok = ferrite_core::part::read_raw(ferrite_core::part::ZHLIVE.slot.start, &mut h)
                 && ferrite_core::part::check_header(&ferrite_core::part::ZHLIVE, &h, ferrite_core::BUILD)
-                    .is_some_and(|(len, _)| len as usize == ZH_LEN);
+                    .is_some_and(|(len, _)| len as usize == ZH_LEN + N);
             ZH_OK.store(if ok { 1 } else { 2 }, Ordering::Relaxed);
             ok
         }
@@ -213,11 +220,21 @@ fn zh(i: usize) -> Option<&'static [u8]> {
         return None;
     }
     let b = i / BLOCK;
-    let mut a = ZBLK[b] as usize;
-    for j in (b * BLOCK)..i {
-        a += ZLEN[j] as usize + 1;
+    let base = b * BLOCK;
+    let count = core::cmp::min(BLOCK, N - base);
+    let mut lens = [0u8; BLOCK];
+    let lens_at = ferrite_core::part::ZHLIVE.slot.start
+        + ferrite_core::part::HEADER as u32
+        + ZH_LEN as u32
+        + base as u32;
+    if !ferrite_core::part::read_raw(lens_at, &mut lens[..count]) {
+        return None;
     }
-    let n = ZLEN[i] as usize;
+    let mut a = ZBLK[b] as usize;
+    for j in 0..(i - base) {
+        a += lens[j] as usize + 1;
+    }
+    let n = lens[i - base] as usize;
     if n == 0 || n > 47 || a + n > ZH_LEN {
         return None;
     }

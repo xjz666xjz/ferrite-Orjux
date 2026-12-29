@@ -30,8 +30,9 @@ fn main() {
     // Orjux beta15：实时翻译表（不在 part::KINDS 里，F437 不写它；单独放 .ffw，Console 按清单写进词典区后半）。
     {
         let k = &ferrite_core::part::ZHLIVE;
-        let body = ferrite_ui::zhlive::body();
-        let v = ferrite_sim::parts::file(k, &build, body);
+        let mut body = ferrite_ui::zhlive::body().to_vec();
+        body.extend_from_slice(ferrite_ui::zhlive::lens());
+        let v = ferrite_sim::parts::file(k, &build, &body);
         assert!(v.len() <= k.slot.len(), "{}: {} bytes, the slot holds {}", k.file, v.len(), k.slot.len());
         std::fs::write(out.join(k.file), &v).unwrap();
         let magic = std::str::from_utf8(&k.magic).unwrap();
