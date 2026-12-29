@@ -1,0 +1,546 @@
+Audio opens above this level. Home: SIDE1 + knob.	音频超过此电平才打开。主页：SIDE1 + 旋钮。
+Transmit power on this slot. Home: hold 2.	本槽位的发射功率。主页：按住 2。
+The tone that opens squelch. Off: any carrier.	打开静噪的亚音。关闭：任意载波。
+CTCSS or DCS sent with TX. OK: RX and TX apart.	发射时发送的 CTCSS 或 DCS。OK：收发分开。
+Simplex, + or -, or Split: a TX freq. Hold 7.	单工、+ 或 -，或分频：发射频率。按住 7。
+How far a VFO tunes. Home: hold 6.	VFO 的调谐步进。主页：按住 6。
+Listen on two or three slots. Home: hold 4.	同时监听两三个槽位。主页：按住 4。
+Save this VFO as a channel. Home: hold 9.	把此 VFO 存成信道。主页：按住 9。
+Edit this channel: name, zone, number, flags.	编辑本信道：名称、区域、编号、标志。
+Receiver sleep: deeper saves more, hears later.	接收休眠：越深越省电，但更晚听到。
+Everything else, in nine groups.	其余全部，分九组。
+FM, NFM, AM, NAM (8.33 kHz). WFM: broadcast RX.	FM、NFM、AM、NAM（8.33 kHz）。WFM：广播接收。
+Refuse transmit while the channel is busy.	信道忙时禁止发射。
+Listen on the repeater's input. Hold *, PTT A.	监听中继输入端。按住 *，用 A 键发射。
+Watch, resume, priority, ranges, skips.	监视、恢复、优先、范围、跳过
+Browse channels and zones, add a repeater.	浏览信道与区域，添加中继。
+FM, scope, counter, HF, crossband, tones, ACARS.	FM、频谱、频率计、HF、跨段、亚音、ACARS。
+Event log, pagers, DTMF, weather alerts.	事件记录、寻呼、DTMF、天气警报。
+Heard, messages, beacons, your station.	听到的、报文、信标、本台。
+GPS, position, units, time zone, clock.	GPS、位置、单位、时区、时钟。
+Theme, layout, backlight, sounds, power.	主题、布局、背光、声音、电源。
+Timeout, VOX, mic gain, DTMF, callsign, ID.	超时、VOX、麦克风增益、DTMF、呼号、标识。
+Keys, links, PIN, region, receiver, reset.	按键、连接、PIN、区域、接收机、重置。
+On, but no message yet: nothing is sent.	已开启，但还没有报文：不发送。
+One reply per station, then none for 30 min.	每台只回一次，之后 30 分钟不再回。
+Its settings, in place on the active slot	它的设置，直接用在活动槽位
+Up to 16 characters	最多 16 个字符
+To another zone, or none	移到别的区域，或不分
+Changes its place in its zone	改变它在区域里的位置
+The active slot goes to this channel	活动槽位切到此信道
+Left out of every scan	所有扫描都不含它
+Out of the lists; still there by number	不出现在列表；按编号仍可到达
+Asks first	先询问
+A zone's channels, by number	某区域的信道，按编号
+Every channel, zoned or not	全部信道，区域的与非区域的
+Channels heard lately, from the event log	最近听到的信道，来自事件记录
+Channels with a position, nearest first	有位置的信道，由近到远
+Saved FM stations: the FM screen's OK	已存 FM 电台：在 FM 页按 OK 存
+Every channel on this band	本波段的全部信道
+Knob picks the zone; OK moves it	旋钮选区域；OK 移动
+Knob steps 1, left and right 10; OK sets it	旋钮步进 1，左右键 10；OK 定值
+Every setting and the PIN, channels, zones, range presets, the home channel, messages, the event log, waypoints. Setup runs again.	全部设置与 PIN、信道、区域、范围预设、主页信道、报文、事件记录、航点。随后重跑初始设置。
+Calibration, the SSB patch, the bootloader.	校准、SSB 补丁、引导程序。
+Every other channel, and the zone it was in.	其余全部信道，以及它所属的区域。
+Its channels: they move to no zone and stay in All.	它的信道：转为不分区域，仍留在全部里。
+Its skipped frequencies too.	连同它跳过的频率。
+Every other range preset, and the channels.	其余全部范围预设与信道。
+The channels and frequencies themselves, and the range presets.	信道与频率本身，以及范围预设。
+The HF VFOs and your channels.	HF 的 VFO 与本机信道。
+The RX tone is already set. BACK leaves TX as it is.	接收亚音已设好。BACK 不改动发射。
+Ferrite's record of it. It changed since Ferrite first read it: another firmware may have written it.	Ferrite 的记录。自首次读取后已变动：可能被其他固件写入。
+The calibration, read only. Each value is checked first: it is used only if all of them pass.	校准值，只读。每项先校验：全部通过才采用。
+The VFO's frequency and settings: the channel's take their place.	VFO 的频率与设置：改用信道的。
+The channel, untouched: V/M goes back to it.	信道原样不动：V/M 返回即可。
+OK opens one; # names it; * clears it.	OK 打开；# 命名；* 清除。
+Hold 1-4 for A-D. Hold MENU keeps it as a memory.	按住 1-4 得 A-D。按住 MENU 存为记忆。
+After three digits the point comes by itself; * types it, and * again enters (52*525*).	三位后小数点自动出现；* 手动输入，再按 * 确认（52*525*）。
+Type the channel number, then OK.	输入信道编号，再按 OK。
+The repeater offset in MHz: 7*6 is 7.6. Up makes it +, Down -; OK keeps it.	中继偏移，单位 MHz：7*6 即 7.6。上键为 +，下键为 -；OK 确定。
+Transmit here whatever RX is on. OK or * keeps it; BACK keeps the old shift.	不管收什么都从此发射。OK 或 * 确定；BACK 保留原偏移。
+* is the point, then * or OK keeps it. BACK deletes.	* 为小数点，再按 * 或 OK 确定。BACK 删除。
+Tuning step: 50, 100 or 200 kHz.	调谐步进：50、100 或 200 kHz。
+Automatic gain, or a fixed gain.	自动增益，或固定增益。
+Slots keep watching; one opening interrupts.	其他槽位继续监听；有信号即打断。
+End the broadcast after a time.	到时间后结束广播。
+Sweep around this broadcast frequency with the band scope.	用频谱扫描当前广播频率附近。
+Scan the broadcast band and list every station found.	从频段低端开始自动搜台，列出找到的电台。
+Motorola PTT-ID: off, before, after or both sides of a voice transmission.	摩托罗拉 PTT-ID：关、发前、发后或发前发后都发。
+The 16-bit unit ID the PTT-ID sends; the knob steps it.	PTT-ID 发送的 16 位单位编号；旋钮逐位调整。
+Which slots are heard besides the active one.	活动槽位之外还监听哪些槽位。
+When a stopped scan moves on.	扫描停住后何时继续。
+Look at the priority channels.	查看优先信道。
+Named ranges to scan.	要扫描的命名范围。
+Frequencies * skipped in this scan.	本次扫描中按 * 跳过的频率。
+Pause time, direction, scan inputs, return to.	停留时间、方向、扫输入、返回处。
+Zones, all channels, nearby, recent.	区域、全部信道、附近、最近。
+Frequency, shift, tone, name.	频率、偏移、亚音、名称。
+Name, scan options, priority channels.	名称、扫描选项、优先信道。
+Name, number or frequency on home.	主页显示名称、编号或频率。
+A zone of the channels within this range of you, nearest first. Needs a GPS fix or the fixed position (0 6 9).	此范围内信道的区域，由近到远。需要 GPS 定位或固定位置（0 6 9）。
+Step, AGC, radio monitor, sleep timer.	步进、AGC、电台监听、休眠定时。
+Bars, step, speed, trigger, waterfall.	格数、步进、速度、触发、瀑布图。
+Find a nearby transmitter's frequency.	找出附近发射机的频率。
+Below 64 MHz. Everything else pauses.	低于 64 MHz。其余全部暂停。
+Repeat one slot's band on another's.	把一个槽位的波段转发到另一个。
+Find the CTCSS or DCS in use.	测出正在使用的 CTCSS 或 DCS。
+Passes, pointing and Doppler for FM satellites.	FM 卫星的过境、指向与多普勒。
+Receive and send pictures.	收发图片。
+Aircraft data messages (on trial).	飞机数据报文（试验中）。
+Every decode and alert.	所有解码与警报。
+Pager frequency and capcode filter.	寻呼频率与地址码过滤。
+DTMF digits heard, on the slot's card.	听到的 DTMF 数字，显示在槽位卡上。
+A 3 s toast for each decode.	每次解码弹出 3 秒提示。
+SAME and your location codes.	SAME 与本地区域码。
+Stations heard, newest first.	听到的台站，最新在前。
+Messages sent to you and by you.	发给你的和你发出的报文。
+Off, Tracker (beacons only), On, KISS or Pager.	关、追踪（只发信标）、开、KISS 或寻呼。
+OK types it; # the region's.	OK 手动输入；# 用本区域的。
+SSID, symbol, comment, position.	SSID、符号、备注、位置。
+When to beacon: manual, timed, smart.	何时发信标：手动、定时、智能。
+Relay others' packets.	转发他人的分组。
+Where 0 5 3's KISS goes: cable or Bluetooth.	0 5 3 的 KISS 走哪里：串口或蓝牙。
+Path, TX delay and level, FX.25.	路径、发射延迟与电平、FX.25。
+Off, Auto (when needed) or On.	关、自动（需要时）或开。
+Fix, satellites, position, grid.	定位、卫星、位置、网格。
+Decimal, DDM, DMS or grid square.	十进制、度分、度分秒或网格。
+Distance, altitude and speed units.	距离、高度与速度单位。
+The clock's offset from UTC.	时钟相对 UTC 的偏移。
+12 or 24 h, from GPS; OK sets it by hand.	12 或 24 小时制，取自 GPS；OK 手动设定。
+Marked places; go to one.	标记的地点；可导航到某点。
+Turn the GPS off while receiving, transmitting or both.	接收、发射或两者时关闭 GPS。
+Used when there is no fix.	无定位时使用。
+Dark, daylight, night red or cyberpunk.	深色、日光、夜间红或赛博朋克。
+What home shows.	主页显示什么。
+S-meter, power-on message, boot screen.	信号表、开机语、启动画面。
+Timeout, brightness, wake.	超时、亮度、唤醒。
+Key beep, volume, alert tones.	按键音、音量、警报音。
+And a flash while the screen is dark.	熄屏时也闪光。
+Battery Save, Low Power Mode.	省电、低功耗模式。
+Off after a time without key or signal.	无按键无信号一段时间后熄灭。
+An idle menu returns home.	菜单闲置后返回主页。
+Transmit stops after this; a beep says so.	超过此时长停止发射，并鸣叫一声。
+Voice-operated transmit.	声控发射。
+Higher is louder on air: 1-12. 10-12 are for quiet mics.	数值越高越响：1-12。10-12 适合小声麦克风。
+A short tone as you let go of PTT.	松开 PTT 时短鸣一声。
+Dialer, memories, timing.	拨号器、记忆、时序。
+Your callsign, and CW ID.	你的呼号，与 CW 标识。
+For new channels and the VFO.	用于新信道与 VFO。
+Subtone level, tail, Extend TX, Dry TX.	亚音电平、尾音、扩展发射、空发。
+Auto lock, key test, shortcuts.	自动锁键、按键测试、快捷。
+Bluetooth, link status, cable port.	蓝牙、连接状态、串口。
+PIN lock, channel-only mode, PIN.	PIN 锁、仅信道模式、PIN。
+Your amateur bands and defaults.	你的业余波段与默认值。
+Decided by the chip as stock, or in software.	由芯片按原厂决定，或用软件设定。
+USB, LSB and CW in HF mode.	HF 模式下的 USB、LSB 与 CW。
+Run setup again, reset settings.	重跑初始设置、重置设置。
+Version, identity, checks, battery.	版本、身份、自检、电池。
+Squelch, calibration, terminal colour, MCU clock.	静噪、校准、终端配色、MCU 主频。
+# on home pauses watch this long.	主屏按 # 暂停守听的时长。
+Scan up or down.	向上或向下扫描。
+Also a channel's TX frequency.	也是信道的发射频率。
+Where a stopped scan returns.	扫描停止后回到哪里。
+Tuning step.	调谐步进。
+Auto, or a fixed gain: 1 the most, 10 the least.	自动，或固定增益：1 最大，10 最小。
+A slot opening interrupts the broadcast.	有槽位开启信号即打断广播。
+Bars across; span is bars x step.	横向格数；跨度 = 格数 × 步进。
+Distance between bars.	格与格的间距。
+Time on each point.	每点的停留时间。
+Over the line: monitor or log.	超线时：监听或记录。
+History under the scope.	频谱下方显示历史。
+Sweep around the active slot. Home: hold 1.	围绕活动槽位扫频。主页：按住 1。
+Pages heard, newest first.	收到的寻呼，最新在前。
+Pager mode: takes slot C from APRS.	寻呼模式：C 槽位由 APRS 让出。
+The pager channel, any baud; OK types it.	寻呼信道，任意波特率；OK 输入。
+Only this capcode: OK types it, # clears it.	只收此地址码：OK 输入，# 清除。
+The channel's baud: ham paging is 1200.	信道波特率：业余寻呼为 1200。
+Decode weather alerts.	解码天气警报。
+Up to 8 FIPS or CLC codes.	最多 8 个 FIPS 或 CLC 区域码。
+0-15 after your callsign.	呼号后的 0-15。
+Your map symbol.	你的地图符号。
+Up to 40 characters.	最多 40 个字符。
+GPS, or always the fixed position.	用 GPS，或始终用固定位置。
+Used without GPS.	无 GPS 时使用。
+Digits dropped from your position.	从位置中省略的数字位数。
+Short beacons with a status.	带状态的短信标。
+Manual, timed or smart.	手动、定时或智能。
+Beacon after you talk.	通话后发信标。
+Beacon and message power.	信标与报文的功率。
+Battery, temperature, power in the comment.	备注中带上电池、温度、功率。
+How often timed beacons carry your beacon text.	定时信标多久带上信标文字。
+WIDE1-1, and your call if chosen.	WIDE1-1，选中时再加你的呼号。
+Delay before relaying, 0-5 s.	转发前的延迟，0-5 秒。
+The digipeater path; most use WIDE1-1,WIDE2-1.	数字中继路径；常用 WIDE1-1,WIDE2-1。
+Your own path, like WIDE2-2: OK types it.	自定义路径，如 WIDE2-2：OK 输入。
+Carrier before data.	数据前的载波时间。
+Modulation level.	调制电平。
+Error correction on what you send.	对所发内容的纠错。
+Mute packets on the speaker.	扬声器对分组静音。
+When A or B shares C's VHF chip: APRS first gives C long turns and A and B short looks; A·B first gives A and B their usual turns, and C misses more packets.	A 或 B 与 C 共用 VHF 芯片时：APRS 优先让 C 占长时间、A/B 短看；A·B 优先让 A/B 按常规时间，C 会漏更多分组。
+Packets heard but not decoded (bad checksum) go to the event log, with the sender's best guess. For finding missed packets.	听到但解码失败（校验错）的分组写入事件记录，并附发送方的最佳猜测。用于排查漏包。
+Answer messages while you're away: who, after how long, and what. OK opens it.	不在时自动回报文：给谁、隔多久、回什么。OK 打开。
+Bars or dBm.	格数或 dBm。
+Off, callsign or text.	关、呼号或文字。
+Logo, or the owner card.	标志，或机主卡片。
+Backlight off after this.	此时长后背光熄灭。
+1-10; night red keeps its own.	1-10；夜间红另有自己的一套。
+Keep the screen lit while transmitting; off keeps it dark, to save battery.	发射时屏幕保持点亮；关闭则发射时不亮屏，省电。
+What lights the screen: keys, receive, transmit.	哪些情况会点亮屏幕：按键、接收、发射。
+Off, with the screen, on key press, always.	关、随屏幕、按键时、始终。
+Beep on key presses.	按键时鸣叫。
+Low, mid or high.	低、中或高。
+Tones for alerts.	警报提示音。
+A tone on reaching a waypoint.	到达航点时鸣叫。
+Sound for a message to you.	收到你的报文时出声。
+How loud the message sound is.	报文提示音的响度。
+VHF/UHF and HF/broadcast loudness at the same knob: Original matches stock 0.30, Larger is a step down, Standard is the cleanest (decoders never clip).	同一旋钮开度下的接收响度：原机 = 对齐原机 0.30；较大 = 低一档；标准 = 最干净，解码不会削顶。
+Receiver sleep: longer life, slower.	接收休眠：更省电，反应更慢。
+One VFO, everything else off. SIDE1+SIDE2 hold: leave.	只留一个 VFO，其余全关。按住 SIDE1+SIDE2 离开。
+Auto turns it on below this battery.	电量低于此值时自动开启。
+Transmit when you talk.	说话即发射。
+Higher needs a louder voice: 1 keys easiest.	数值越高越要大声：1 最易触发。
+Hang time after speech.	话音结束后的保持时间。
+Type and send DTMF.	键入并发送 DTMF。
+16 stored sequences.	16 条已存序列。
+Each tone and each gap.	每个音与每个间隔的时长。
+Hear the digits you send.	听到自己发送的数字。
+Wait after key-up so a repeater opens.	发射后等待，让中继打开。
+For APRS, CW ID, power-on message.	用于 APRS、CW 标识、开机语。
+Send your callsign in CW.	用 CW 发送你的呼号。
+CTCSS/DCS strength: raise for a deaf repeater.	CTCSS/DCS 强度：中继听不到时调高。
+Receive, transmit or both.	接收、发射或两者。
+55 Hz or a phase shift.	55 Hz 或相位跳变。
+Transmit beyond the amateur bands.	可在业余波段外发射。
+Key with no RF out: bench tests.	按下 PTT 但不输出射频：台架测试用。
+Lock the keys after a time.	一段时间后锁定按键。
+Each key's code, name and press.	每个键的编码、名称与按压。
+What holding each digit on home does.	主页上按住各数字键的作用。
+The Bluetooth link to Ferrite Console.	连接 Ferrite Console 的蓝牙。
+Cable and Bluetooth now.	串口与蓝牙的当前状态。
+Auto, link or terminal; KISS is 0 5 8.	自动、连接或终端；KISS 见 0 5 8。
+Ask for the PIN at power on, or unlock too.	开机时要求 PIN，或也用于解锁。
+Hide VFO and editing.	隐藏 VFO 与编辑功能。
+Type a new PIN; the old one first.	输入新 PIN；先输旧 PIN。
+The first-boot questions.	首次开机的问题。
+Everything but calibration.	除校准外的全部。
+Thresholds per band.	各波段的门限值。
+The factory calibration, read only.	出厂校准，只读。
+ANSI colour on the cable terminal.	串口终端上的 ANSI 颜色。
+Fast only while needed, or always.	只在需要时高速，或始终高速。
+Plain log on the cable at power on.	开机时在串口输出纯文本日志。
+Knob step: AM 1-10 kHz.	旋钮步进：AM 1-10 kHz。
+The receiver's filter.	接收机的滤波器。
+The last 10 frequencies. # clears.	最近 10 个频率。# 清除。
+Live: CPU is the share of the last 10 s the MCU was awake; RAM is the statics and the stack's peak since power-on; Clock is the MCU's speed now and its switches.	实时：CPU 为最近 10 秒 MCU 醒着的比例；RAM 为静态占用与开机以来栈峰值；时钟为 MCU 当前速度与切换次数。
+A failed check never stops receive. Transmit needs the MCU and calibration checks to pass.	自检失败不影响接收；发射要求 MCU 与校准自检通过。
+Read only: Ferrite never writes the factory calibration. A failed check locks transmit on every band; a frequency outside the factory TX windows cannot transmit and cannot be calibrated here.	只读：Ferrite 从不写出厂校准。自检失败会锁住所有波段的发射；超出出厂发射窗口的频点不能发射，也无法在这里校准。
+Noise open, ceiling, RSSI open, glitch and hysteresis per band come from the calibration. Editing comes later.	各波段的噪声开启、上限、RSSI 开启、毛刺与迟滞取自校准。编辑功能稍后提供。
+Import it from your own stock firmware with the flasher (--ssb-from) or Ferrite Console. Without it HF mode has AM only.	用刷机工具（--ssb-from）或 Ferrite Console 从原厂固件导入。没有它，HF 模式只有 AM。
+Callers connect to your callsign-SSID at 1200 baud to leave and read mail. Settings come with the packet station.	来访者以 1200 波特连到你的呼号-SSID 收发邮件。设置随分组台一起。
+Ferrite Console connects by cable or Bluetooth.	Ferrite Console 通过串口或蓝牙连接。
+Clears the log's new count	清除记录的新条目计数
+All events, unread ones too	全部事件，含未读的
+Pagers, DTMF, popups, weather	寻呼、DTMF、弹窗、天气
+Recipient, then the text	先收件人，再正文
+The nine shown on an empty message	新建报文时显示的九条
+Saved stations and their names	已存台站及其名称
+Clears the unread count	清除未读计数
+Inbox and sent, unread too	收件与已发，含未读
+Ringer, path, beacons	提示、路径、信标
+Tries after the first, until an ack	首次之后的尝试，直到收到确认
+This one only, either way	只此一条，不论成败
+No more tries; it stays, cancelled	不再重试；保留为已取消
+As a new message, tried afresh	作为新报文重新尝试
+A waypoint at this fix	以此定位建航点
+Distance and bearing to each	到各点的距离与方位
+On or off, format, units, time zone	开关、格式、单位、时区
+Bars, step, speed, trigger, waterfall	格数、步进、速度、触发、瀑布
+Inbox, sent and compose	收件、已发与写信
+Stations heard, newest first	听到的台站，最新在前
+Your beacons and who repeated them	你的信标，以及谁转发过
+Sends your position once (needs a callsign)	发送一次位置（需要呼号）
+Everything decoded and logged	所有已解码并记录的内容
+Stations return when heard	台站再次听到时回到列表
+Beacon, path, symbol, frequency	信标、路径、符号、频率
+Every packet heard lately, newest first	最近听到的所有分组，最新在前
+Pages heard, newest first	收到的寻呼，最新在前
+Only this capcode; # in it clears	只收此地址码；在其中按 # 清除
+Decode, frequency, capcode	解码、频率、地址码
+Hidden channels stay reachable by number	隐藏信道仍可按编号到达
+A waypoint at a square's centre: FN31pr	以网格中心建航点：FN31pr
+Off, 50 m to 1 km from the one you go to	关，或距目标 50 米至 1 公里
+This waypoint, used when there's no fix	此航点，无定位时使用
+Fix, satellites, grid square	定位、卫星、网格
+This waypoint only; the rest move up	仅删此航点；其余上移
+Write this station a message	给此台站写信
+Its callsign and a name; renames a saved one	它的呼号与名称；可给已存的改名
+Its last position, named with its callsign	它的最后位置，以呼号命名
+Up to 12 characters	最多 12 个字符
+Contact goes; messages stay	联系人删除；报文保留
+Its page, when it is in the heard list	它在听到列表时的页面
+OK keeps the current GPS fix as the fixed position.	OK 把当前 GPS 定位存为固定位置。
+OK types a grid square: its centre is used. # clears it.	OK 输入网格：取中心使用。# 清除。
+Used when there is no GPS fix (APRS, Nearby). # clears it.	无 GPS 定位时使用（APRS、附近）。# 清除。
+Your broadcast channels: OK plays one.	你的广播信道：OK 播放。
+Every setting, by group.	全部设置，按组排列。
+None set: every warning shows. Six digits each.	未设置：所有警报都显示。每个 6 位数字。
+A warning shows when one of its areas is here.	其区域之一在此地，即显示警报。
+Both sides, or the 70 cm side only	双工，或只用 70 厘米侧
+Low to start: a Yagi needs little	起始功率小：八木天线不必大功率
+Half mutes the downlink while you talk	半双工：你说话时下行静音
+Which mode PTT and the page use	PTT 与页面使用哪种模式
+Downlink fine tune; OK sets it to 0	下行微调；OK 归零
+Every satellite: passes peaking lower aren't listed	全部卫星：最高仰角更低的不列出
+OK: type the name. It can stay empty.	OK：输入名称，可留空。
+OK: type it. The shift follows the band.	OK：输入。偏移随波段自动定。
+Knob: the next free number.	旋钮：下一个空编号。
+Knob: another zone, or none.	旋钮：换区域，或不分。
+Knob: change it. #: back to the usual one.	旋钮：修改。#：恢复常规值。
+OK saves it.	OK 保存。
+OK goes to that channel.	OK 切到该信道。
+OK tunes the VFO there; hold 9 saves it.	OK 把 VFO 调到此处；按住 9 保存。
+Knob 100 kHz, left and right 1 MHz	旋钮 100 kHz，左右键 1 MHz
+The scan's step through the range	扫描在范围内使用的步进
+FM wide, NFM narrow or AM (VFO-20)	FM 宽、NFM 窄或 AM（VFO-20）
+Global follows MENU 0 1 2; or this range's own	全局跟随 MENU 0 1 2；或用本范围自己的
+Never stopped on (up to 48); * on a hit adds	从不停留在此（最多 48）；命中时按 * 加入
+Crosses 64 MHz: a scan of it is refused (SCAN-14)	跨越 64 MHz：不允许对其扫描（SCAN-14）
+Spans more than one band	跨多个波段
+A few questions, one per page. Each has a default, so OK on every page gives a working radio. OK goes on, BACK goes back, # skips the rest (where you type, # changes the letters).	几个问题，每页一个。每项都有默认值，每页直接 OK 就是可用状态。OK 继续，BACK 返回，# 跳过其余（输入处 # 切换字母）。
+For APRS, CW ID and the power-on message. May be left empty (MENU 0 8 6 1).	用于 APRS、CW 标识与开机语。可留空（MENU 0 8 6 1）。
+Where you may transmit, and defaults like weather alerts.	允许发射的区域，以及天气警报等默认值。
+Optional. Boot screen (MENU 0 7 3 3) can show it; later, edit it in Ferrite Console.	可选。启动画面（MENU 0 7 3 3）可显示；之后可在 Ferrite Console 修改。
+Time zone, clock and units. The GPS sets the time once it has a fix.	时区、时钟与单位。GPS 定位后自动校时。
+What home shows, and the colours.	主页显示的内容与配色。
+The receivers sleep between checks: deeper lasts longer, but hears a call later.	接收机在检查之间休眠：越深越省电，但更晚听到呼叫。
+Receivers always on: hears everything, shortest battery life.	接收机常开：不漏任何呼叫，续航最短。
+On 300 ms, off 500 ms: a signal can be heard up to 0.5 s late.	开 300 ms、关 500 ms：信号最晚 0.5 秒听到。
+On 180 ms, off 700 ms: a signal can be heard up to 0.7 s late.	开 180 ms、关 700 ms：信号最晚 0.7 秒听到。
+On 180 ms, off 800 ms: a signal can be heard up to 0.8 s late.	开 180 ms、关 800 ms：信号最晚 0.8 秒听到。
+On: transmit outside the amateur bands too. Warns first.	开启：也可在业余波段外发射。先给出警告。
+No callsign: automatic transmissions stay off. 	无呼号：自动发送保持关闭。
+Add channels with hold 9 on a VFO, or load them with Ferrite Console. Run setup again: MENU 0 9 7 1.	在 VFO 上按住 9 添加信道，或用 Ferrite Console 导入。重跑设置：MENU 0 9 7 1。
+Year, month, day, hour, minute: 202610081430. Local time.	年月日时分：202610081430。本地时间。
+The capcode's digits. Empty keeps every capcode.	地址码数字。留空则收全部地址码。
+* alone: everyone. VE7*: every call starting VE7. Else one callsign-SSID.	仅 *：所有人。VE7*：以 VE7 开头的呼号。否则为一个呼号-SSID。
+Like WIDE1-1,WIDE2-1: up to 2 entries, * between.	如 WIDE1-1,WIDE2-1：最多 2 项，用 * 相连。
+Tap a key again for its next letter. Capitals only.	再按键循环其下一个字母。仅大写。
+Tap a key again for its next letter; # changes case, * is a space.	再按键循环字母；# 切换大小写，* 为空格。
+RX and TX apart; further down, end tone and tail.	收发亚音分开；更下方是结束音与尾音。
+RX and TX are set apart: any cross mode is a pair.	收发分开设置：任何跨模式都成对。
+This channel's end tone and tail removal.	本信道的结束音与去尾音。
+In the set "zones in scan all" scans	在"扫描全部区域"设置中扫描。
+Home's left and right stop on it (CHAN-11)	主页左右键会停在它上面（CHAN-11）
+Nearest channel first, with a GPS fix	有 GPS 定位时最近的优先
+After a hit; the radio's rule unless set	命中之后；未设置则按电台上位规则
+Wait before resuming	继续前的等待
+Checked during scans (SCAN-12)	扫描时检查（SCAN-12）
+FT8 monitor (PoC).	FT8 监视器（试验）
+Voice frequency in the comment; OK types it, # clears it.	信标备注里的语音频率；OK 输入，# 清除。
+Repeater offset with the frequency.	跟频率一起发的中继频差。
+CTCSS tone with the frequency.	跟频率一起发的亚音。
+Voice frequency in the beacon, MHz	信标里的语音频率，MHz
+
+Only pages from capcodes with a name.	只显示有名称的地址码发来的寻呼。
+Puts your frequency in the message	把当前频率写进报文中。
+CTCSS or DCS sent with TX.	发射时发送的 CTCSS 或 DCS。
+{}: on or off	{}：开或关
+{}: letters, digits and punctuation only	{}：仅字母、数字和标点
+{}: {} characters at most	{}：最多 {} 个字符
+{}: a number from 1 to {}	{}：1 到 {} 的数字
+{}: MHz from 0.15 to 1300, e.g. 146.52	{}：MHz，0.15 到 1300，如 146.52
+{}: lat,lon in degrees (45.42,-75.69), a grid square, or none	{}：纬度,经度（度，如 45.42,-75.69）、网格坐标或 none
+{}: off, a CTCSS tone (100.0) or a DCS code (D023N, D023I)	{}：off、CTCSS 亚音（100.0）或 DCS 码（D023N、D023I）
+{}: {}.{} Hz is outside 60.0 to 260.0 Hz	{}：{}.{} Hz 超出 60.0 到 260.0 Hz 范围
+{}: {} takes {}	{}：{} 占用 {}
+offset: simplex, or MHz with a sign, e.g. +5 or -0.6	offset：单工，或带符号的 MHz，如 +5 或 -0.6
+step: one of the radio's steps, e.g. 12.5kHz or 25kHz	step：电台的步进之一，如 12.5kHz 或 25kHz
+{}: no such field; help lists them	{}：无此字段；帮助中列出了可用字段
+reverse: on or off	reverse：开或关
+{}: needs a value, e.g. {}=...	{}：需要一个值，如 {}=...
+zone: zone {} doesn't exist; the radio has {}	zone：区域 {} 不存在；电台有 {} 个
+squelch: global, or 0 to 9	squelch：全局，或 0 到 9
+ch {}: no such channel	ch {}：无此信道
+Channel {} is open in the radio's editor	信道 {} 正在电台的编辑器中打开
+ch: a name in quotes goes right after the number	ch：编号后紧跟引号内的名称
+pos: latitude,longitude, a grid square, or none	pos：纬度,经度、网格坐标或 none
+ch: one field at a time	ch：一次一个字段
+resume: radio, 1s to 10s, carrier or stop	resume：radio、1s 到 10s、carrier 或 stop
+{}: radio, or 1s to {}s	{}：radio，或 1s 到 {}s
+{}: one name per {}	{}：每个 {} 一个名称
+{}: fields are key=value, e.g. {}	{}：字段为 key=value 形式，如 {}
+{} {}: {}s are made in order; the radio has {}, so the next is {} {}	{} {}：{} 按顺序创建；电台有 {} 个，所以下一个是 {} {}
+{} {}: the radio is full or busy; try again	{} {}：电台已满或忙；请重试
+zone {}: its name in quotes, e.g. zone {} "Repeaters"	zone {}：名称用引号，如 zone {} "Repeaters"
+zone: no field {}; they are scan, shown, distance, resume, dwell, pri1, pri2	zone：无字段 {}；可用字段为 scan、shown、distance、resume、dwell、pri1、pri2
+preset: its name in quotes, then start and end in MHz	preset：引号内的名称，然后是起始和结束频率（MHz）
+preset: the end must be above the start	preset：结束频率必须高于起始频率
+preset: no field {}; they are step, mode, bw, resume	preset：无字段 {}；可用字段为 step、mode、bw、resume
+quick: APRS can't carry {}	quick：APRS 无法承载 {}
+Dry TX goes off only on the radio	Dry TX 只能在电台端关闭
+{} changes only on the radio	{} 只能在电台端更改
+{} is open on the radio's menu	{} 正在电台菜单中打开
+{}: {}	{}：{}
+{} can't be set yet	{} 尚不可设置
+set needs a value, e.g. set 0 7 1 Dark	set 需要一个值，如 set 0 7 1 Dark
+{}: up to 8 six-digit FIPS/CLC codes, comma separated, or None	{}：最多 8 个六位 FIPS/CLC 代码，逗号分隔，或 None
+{}: a region name as the menu lists it	{}：菜单中列出的区域名称
+{}: Off, On (开机时) or On+unlock (开机与解锁)	{}：Off（关）、On（开机时）或 On+unlock（开机与解锁）
+{}: set a PIN first (set 0 9 3 3 1234)	{}：请先设置 PIN（set 0 9 3 3 1234）
+{}: 4 to 6 digits, or None	{}：4 到 6 位数字，或 None
+{}: a capcode up to 2097151, or None	{}：最大 2097151 的地址码，或 None
+{}: up to 40 characters (no #), or None	{}：最多 40 个字符（不含 #），或 None
+{}: a frequency in MHz, e.g. 145.495	{}：MHz 频率，如 145.495
+{}: one or two entries like WIDE1-1,WIDE2-1 (16 characters at most), or None	{}：一到两个路径项，如 WIDE1-1,WIDE2-1（最多 16 个字符），或 None
+{}: not changed	{}：未更改
+sat add can't be in a load	sat add 不能出现在 load 中
+sat del N: N as sat lists it, 1-32	sat del N：N 为 sat 列出的编号，1-32
+No satellite at {}	{} 处没有卫星
+busy: try again	忙：请重试
+not a TLE: catalogue number	不是 TLE：目录编号
+not a TLE: line 1	不是 TLE：第 1 行
+not a TLE: line 1, then line 2	不是 TLE：第 1 行，然后是第 2 行
+not OMM CSV: CelesTrak's columns, NAME,ID,EPOCH,...	不是 OMM CSV：需要 CelesTrak 的列，NAME,ID,EPOCH,...
+32 satellites held: sat del N first	已存 32 颗卫星：请先 sat del N
+elements out of range	轨道根数超出范围
+busy: paste it again	忙：请重新粘贴
+Line commands: not in this build.	Line 命令：本版本不含。
+{} can't be in a load	{} 不能出现在 load 中
+{}: no such command; help lists them	{}：无此命令；帮助中列出了可用命令
+home: channel {} doesn't exist	home：信道 {} 不存在
+This deletes all {} channels. To go ahead, type: clear channels {}	这将删除全部 {} 个信道。要继续，请输入：clear channels {}
+{}: no such key; ui keys lists them	{}：无此按键；ui keys 列出了可用按键
+key: {}	key：{}
+knob: {}	knob：{}
+xb start: already running; xb stop stops it	xb start：已在运行；xb stop 可停止
+xb start: transmitting: send it after the unkey	xb start：正在发射：请在松开 PTT 后发送
+xb start: not now: the radio shows {}	xb start：暂不可启动：电台显示 {}
+xb start: channel-only mode (PIN-5): no repeater	xb start：仅信道模式（PIN-5）：无中继
+xb start: can't start: {}	xb start：无法启动：{}
+xb stop: the repeater isn't running	xb stop：中继未运行
+xb, xb start or xb stop: the crossband repeater	xb、xb start 或 xb stop：跨段中继
+{}: not in this build: a bench build has it	{}：本版本不含；bench 版本提供
+refused: {}	拒绝：{}
+gps {}: not in this build: a bench build has it	gps {}：本版本不含；bench 版本提供
+gps alone: query, nmea and standby need a bench build	gps 单独使用：query、nmea 和 standby 需要 bench 版本
+reply: 1 to 16 bytes	reply：1 到 16 字节
+si: at most 8 command bytes	si：最多 8 个命令字节
+{}: not a slot word; {}	{}：不是槽位关键字；{}
+slot {}: {}	slot {}：{}
+a name has no closing quote	名称缺少结束引号
+: off, 100.0, D023N, or a mode and value (ctcss 100.0, dcs-n 023, dcs-i 023)	：off、100.0、D023N，或模式加数值（ctcss 100.0、dcs-n 023、dcs-i 023）
+zone: full (256 channels at most)	zone：已满（最多 256 个信道）
+ch: which channel, e.g. ch 12	ch：指定信道，如 ch 12
+ch: the RX MHz after the name	ch：名称之后的接收频率（MHz）
+zone: which zone, e.g. zone 2 "Repeaters"	zone：指定区域，如 zone 2 "Repeaters"
+preset: which one, e.g. preset 1 "2 m" 144 148	preset：指定预设，如 preset 1 "2 m" 144 148
+preset: the start in MHz after the name	preset：名称之后的起始频率（MHz）
+preset: the end in MHz after the start	preset：起始频率之后的结束频率（MHz）
+quick 3 "On my way", quick 3 factory, or quick 3 to show it	quick 3 "On my way"、quick 3 factory，或 quick 3 用于查看
+a menu number from MENU, e.g. 0 7 1 (Theme)	来自菜单的菜单编号，如 0 7 1（主题）
+sat lists them; sat add pastes a TLE or OMM CSV; sat del N deletes one	sat 列出卫星；sat add 粘贴 TLE 或 OMM CSV；sat del N 删除一颗
+a command first; help lists them	先输入命令；帮助中列出了可用命令
+ui, ui keys, ui status or ui radio	ui、ui keys、ui status 或 ui radio
+home: a channel number, or none	home：信道编号，或 none
+clear channels N: deletes every channel	clear channels N：删除所有信道
+There are no channels to delete	没有可删除的信道
+key NAME [long|down|up]: ui keys lists the names	key NAME [long|down|up]：ui keys 列出了按键名称
+knob +N or -N: 1 to 20 steps, + clockwise	knob +N 或 -N：1 到 20 步，+ 为顺时针
+acars, acars feed [N] (the first N sample frames), acars clear, acars tune FREQ|off	acars、acars feed [N]（前 N 个采样帧）、acars clear、acars tune FREQ|off
+acars: no ACARS list here	acars：此处没有 ACARS 列表
+mem32 ADDR [WORDS]: hex address, word-aligned; up to 256 words	mem32 ADDR [WORDS]：十六进制地址，按字对齐；最多 256 字
+mem ADDR [LEN]: hex address, up to 1024 bytes	mem ADDR [LEN]：十六进制地址，最多 1024 字节
+bk CHIP REG [VALUE] (hex; 0 VHF, 1 UHF/HF), bk CHIP dump, bk settle|save|turns|spi|rxaf|rxif|hold	bk CHIP REG [VALUE]（十六进制；0 为 VHF，1 为 UHF/HF）、bk CHIP dump、bk settle|save|turns|spi|rxaf|rxif|hold
+bk rxaf [HEX|off]: REG_2B 10:8 after FM tunes (400 HPF, 200 LPF, 100 de-emph off); 9xxx: route 9	bk rxaf [HEX|off]：FM 调谐后的 REG_2B 10:8 位（400 高通、200 低通、100 去加重关）；9xxx：路由 9
+bk rxif [HEX|off]: REG_43 after FM tunes (14:12 IF width, 11:9 weak, 5:4 BW; 5A20: 25 kHz data)	bk rxif [HEX|off]：FM 调谐后的 REG_43（14:12 中频宽度、11:9 弱信号、5:4 带宽；5A20：25 kHz 数据）
+bk swap [A|B|C|off]: the slot on the other band's chip, a bench test	bk swap [A|B|C|off]：另一波段芯片上的槽位，台架测试
+bk hold [REG VALUE|off]: hex register (not 00) and value, both chips after FM tunes; up to four	bk hold [REG VALUE|off]：十六进制寄存器（非 00）和数值，FM 调谐后作用于两颗芯片；最多四组
+pin pa15|pc12|pc9|pb8|pe1|pe4 0|1|u|d (u, d: an input with a pull), until the next path step	pin pa15|pc12|pc9|pb8|pe1|pe4 0|1|u|d（u、d：带上拉/下拉的输入），直到下一个路径步骤
+dac HZ [LEVEL] (HZ 100-5000, LEVEL 1-11), or dac off	dac HZ [LEVEL]（HZ 100-5000，LEVEL 1-11），或 dac off
+synthfsk cal MS SHIFT DEV, or synthfsk MS SUB SHIFT DEV G0 G1 G2 G3: while keyed, Dry TX only	synthfsk cal MS SHIFT DEV，或 synthfsk MS SUB SHIFT DEV G0 G1 G2 G3：按键期间，仅 Dry TX
+meter [on|off]: receive audio levels, 50 Hz-12.5 kHz from ADC1 at 48 kHz, loudest 100 ms	meter [on|off]：接收音频电平，来自 48 kHz 采样的 ADC1，50 Hz-12.5 kHz，取最响的 100 ms
+fsk [off], fsk rx|tx SPEED [N] [nocrc] [sync=HEX pre=N ptype=N inv scr base=fsk|ffsk]: SPEED 300-9600, ffsk1800, ffsk2400 or acars; tx N 1-999	fsk [off]、fsk rx|tx SPEED [N] [nocrc] [sync=HEX pre=N ptype=N inv scr base=fsk|ffsk]：SPEED 为 300-9600、ffsk1800、ffsk2400 或 acars；tx N 为 1-999
+bk save [lp|normal|ON_MS OFF_MS [HOLD_S [RECENT_S]]]: on/off 10-5000 ms, hold/recent 0-3600 s	bk save [lp|normal|ON_MS OFF_MS [HOLD_S [RECENT_S]]]：开/关 10-5000 ms，保持/最近 0-3600 s
+bk turns [reset]: each slot's turns on a chip and their ms	bk turns [reset]：各槽位在芯片上的转向及其毫秒数
+bk spi [HALF [READS]] | bk spi use RD WR: the BK4829 bus's half SCK period, 1-5 us in tenths (2.5; 5 is stock's): a test of READS rounds, or the read and write speeds set	bk spi [HALF [READS]] 或 bk spi use RD WR：BK4829 总线的半 SCK 周期，1-5 微秒（十分之一为单位，2.5；5 为原厂值）；测试 READS 轮数，或设置读写速度
+bk settle [WAKE [SLEEP]]: ms, 0 to 20 (0 is stock's, no wait); bk settle alone shows them	bk settle [WAKE [SLEEP]]：毫秒，0 到 20（0 为原厂值，不等待）；单独 bk settle 显示当前值
+rx both, rx one, or rx to ask: both band receive selects held on (a bench test)	rx both、rx one 或 rx 用于查询：两波段接收选择同时开启（台架测试）
+crash fault or crash hang: the radio restarts (a bench test of SAFE-8.1)	crash fault 或 crash hang：电台重启（SAFE-8.1 的台架测试）
+gps, gps query [0|1|2|4|6] (CAS06), gps nmea off|on (CAS03), gps standby N [quiet] (1-65535 s)	gps、gps query [0|1|2|4|6]（CAS06）、gps nmea off|on（CAS03）、gps standby N [quiet]（1-65535 秒）
+bt AT, bt AT+HELP or bt AT+WORD? (queries only); bt stat; bt baud 9600; bt pace 20 50	bt AT、bt AT+HELP 或 bt AT+WORD?（仅查询）；bt stat；bt baud 9600；bt pace 20 50
+si BYTES... [reply N], si prop P [V]: hex; the reply starts with the status byte	si BYTES... [reply N]、si prop P [V]：十六进制；回复以状态字节开头
+Commands: type : then one of these, and Enter. A dump is made of the same lines.	命令：输入 : 然后输入以下命令之一，再按回车。dump 由同样的行组成。
+  set 0 7 1 Dark         a setting, by its number in the radio's menu	  set 0 7 1 Dark         按菜单编号设置一个选项
+  get 0 7 1   get        one setting; every setting not at its default	  get 0 7 1   get        查看一个选项；列出所有非默认值的选项
+  ch 12                  channel 12, as its ch line	  ch 12                  信道 12，以其 ch 行显示
+  slot, slot A           the slots now; slot A 146.52 nfm high tone 100.0, slot A vfo,	  slot, slot A           当前槽位；slot A 146.52 nfm high tone 100.0、slot A vfo、
+                         slot B active, slot A offset off|-0.6, slot A split 446.0:	                         slot B active、slot A offset off|-0.6、slot A split 446.0：
+                         as the keys would (a channel slot: add vfo)	                         与按键操作相同（信道槽位：加 vfo）
+  ch 12 power high       one field: name rx offset tx mode bw tone rxtone txtone	  ch 12 power high       单个字段：name rx offset tx mode bw tone rxtone txtone
+  ch 12 "Name" 146.52 offset=+0.6 tone=100.0 ...   a whole channel	  ch 12 "Name" 146.52 offset=+0.6 tone=100.0 ...   整个信道
+  ch 12 delete           delete channel 12	  ch 12 delete           删除信道 12
+  zone 2 "Repeaters"     a zone (made in order); fields scan shown resume ...	  zone 2 "Repeaters"    区域（按顺序创建）；字段 scan shown resume ...
+  preset 1 "2 m" 144 148 a range preset; fields step mode bw	  preset 1 "2 m" 144 148 范围预设；字段 step mode bw
+  home 12   home none    the home channel	  home 12   home none    主页信道
+  quick 3 "On my way"   quick message 3; quick 3 shows it, quick 3 factory resets it	  quick 3 "On my way"  快捷报文 3；quick 3 查看，quick 3 factory 恢复出厂
+  dump                   everything, as these lines; save it with your terminal's log	  dump                   全部内容，以这些行的形式；用终端的日志保存
+  load                   read a dump back: send the file, it ends at the line end	  load                   读回 dump：发送文件，以行尾结束
+  sat                    the satellites; sat add pastes a TLE or OMM CSV, sat del N	  sat                    卫星列表；sat add 粘贴 TLE 或 OMM CSV，sat del N
+  clear channels N       delete every channel (N: how many there are)	  clear channels N       删除所有信道（N：当前数量）
+  gps                    the GPS module's last GGA sentence, its age and heights	  gps                    GPS 模块最后的 GGA 语句、其时间和高度
+  xb   xb start  xb stop the crossband repeater: its state; start it as its # does; stop it	  xb   xb start  xb stop 跨段中继：其状态；像按 # 一样启动；停止它
+Bench builds only (bring-up, tx-bench; hex addresses, registers and values; Esc stops):	仅 bench 版本（bring-up、tx-bench；十六进制地址、寄存器和数值；Esc 停止）：
+  mem 20000000 64        bytes of MCU memory (flash, RAM)	  mem 20000000 64        MCU 内存的字节（Flash、RAM）
+  mem32 40010808 4       32-bit words: use this for peripheral registers	  mem32 40010808 4       32 位字：用于外设寄存器
+  gpio                   ports A to E: input and output bits, 15 to 0	  gpio                   A 到 E 端口：输入输出位，15 到 0
+  bk 0 30   bk 0 dump    a BK4829 register, or all of them (0 VHF, 1 UHF/HF)	  bk 0 30   bk 0 dump    一个 BK4829 寄存器，或全部（0 为 VHF，1 为 UHF/HF）
+  bk 1 47 6142           write one, then read it back (no TX/PA bits, no GPIO)	  bk 1 47 6142           写一个，再读回（不含 TX/PA 位，不含 GPIO）
+  si 10 00   si prop 4001 [0003]   an SI4732 command; get or set a property	  si 10 00   si prop 4001 [0003]   一条 SI4732 命令；获取或设置属性
+  bt AT+VERS?            ask the Bluetooth module (AT, AT+HELP, AT+WORD? only)	  bt AT+VERS?            询问蓝牙模块（仅 AT、AT+HELP、AT+WORD?）
+  bt stat, bt baud N     USART1's byte and error counts; its rate (the MCU's side)	  bt stat, bt baud N     USART1 的字节和错误计数；其速率（MCU 端）
+  bt pace B G            Bluetooth sends B-byte bursts G ms apart (RAM only)	  bt pace B G            蓝牙以 G 毫秒间隔发送 B 字节突发（仅 RAM）
+  rx both   rx one       bench test: VHF and UHF receive selects both on, or one	  rx both   rx one       台架测试：VHF 和 UHF 接收选择同时开启，或仅一个
+  crash fault|hang       bench test: the radio restarts and says so (SAFE-8.1)	  crash fault|hang       台架测试：电台重启并显示（SAFE-8.1）
+  bk settle 2 1          bench test: BK4829 wake and sleep waits, ms (0 stock's)	  bk settle 2 1          台架测试：BK4829 唤醒和休眠等待时间，毫秒（0 为原厂值）
+  gps query [0|1|2|4|6]  ask the GPS module (CAS06: 0 firmware, 1 hardware, 6 chip)	  gps query [0|1|2|4|6]  询问 GPS 模块（CAS06：0 固件、1 硬件、6 芯片）
+  gps nmea off   on      bench test: CAS03, all NMEA off (RAM only); on: Ferrite's set	  gps nmea off   on      台架测试：CAS03，关闭所有 NMEA（仅 RAM）；on：Ferrite 的设置
+  gps standby 60         bench test: CAS12, the module asleep 60 s (cable log)	  gps standby 60         台架测试：CAS12，模块休眠 60 秒（线缆日志）
+  gps standby 60 quiet   bench test: NMEA off, CAS12; NMEA on after the wake or 63 s	  gps standby 60 quiet   台架测试：关闭 NMEA，CAS12；唤醒后或 63 秒后恢复 NMEA
+  mic                    bench test: 32 ms of the mic tap (PA0) at 8 kHz, summed up	  mic                    台架测试：8 kHz 采样下 32 毫秒的麦克风抽头（PA0），求和
+  txtest 4fsk|sweep|afsk [voice|flat|data] [10-150]   bench test: that signal	  txtest 4fsk|sweep|afsk [voice|flat|data] [10-150]   台架测试：该信号
+                         at that % on the next PTT key-up until release (tx builds)	                         以该百分比在下一次按下 PTT 时发射，直到松开（tx 版本）
+  txtest afsk-bk [10-150]  the same AFSK flags from the BK4829's tone generator	  txtest afsk-bk [10-150]  来自 BK4829 音调发生器的相同 AFSK 标志
+  txtest fsk 2400 [rc]   PRBS9 NRZ at 300-9600 Bd, +-3 kHz; gmsk 4800: BT 0.5, h 0.5	  txtest fsk 2400 [rc]   300-9600 波特的 PRBS9 NRZ，±3 kHz；gmsk 4800：BT 0.5、h 0.5
+  txtest g3ruh           9600 Bd packet's scrambled NRZ (txdata.py counts the errors)	  txtest g3ruh            9600 波特分组的加扰 NRZ（txdata.py 统计错误）
+  txtest sweep data bypass eq   REG_47 bypass, limiter off; eq flat to 5 kHz, eq8 8 kHz	  txtest sweep data bypass eq   REG_47 旁路、限幅器关；eq 平坦到 5 kHz，eq8 到 8 kHz
+  txtest suite           every transmit test in one key-up, 60 s (sdrsuite.py)	  txtest suite           一次按键完成所有发射测试，60 秒（sdrsuite.py）
+  bk rxaf 700   bk rxaf off   bench test: REG_2B 10:8 after every FM tune (RX filters)	  bk rxaf 700   bk rxaf off   台架测试：每次 FM 调谐后的 REG_2B 10:8（RX 滤波器）
+  bk rxif 5A20  bk rxif off   bench test: REG_43 after every FM tune (RX IF width)	  bk rxif 5A20  bk rxif off   台架测试：每次 FM 调谐后的 REG_43（RX 中频带宽）
+  bk hold 73 4692   bk hold off   bench test: up to 4 registers after every FM tune	  bk hold 73 4692   bk hold off   台架测试：每次 FM 调谐后最多 4 个寄存器
+  meter on       meter        bench test: RX audio levels 50 Hz-12.5 kHz at 48 kHz	  meter on       meter        台架测试：RX 音频电平 50 Hz-12.5 kHz，48 kHz
+  synthfsk 3000 4 2400 1290 10 40 70 100   bench test while keyed: 4FSK from tone 1's gain	  synthfsk 3000 4 2400 1290 10 40 70 100   按键期间的台架测试：来自音调 1 增益的 4FSK
+  fsk rx 2400 [nocrc]    bench test: the BK4829's FSK modem on the active slot; fsk, fsk off	  fsk rx 2400 [nocrc]    台架测试：活动槽位上的 BK4829 FSK 调制解调器；fsk、fsk off
+  fsk tx 2400 20         20 test frames at the next PTT key-up (Dry TX only; ffsk1800 ...)	  fsk tx 2400 20         下次按下 PTT 时发送 20 个测试帧（仅 Dry TX；ffsk1800 ...）
+  acars feed [N]         the ACARS list: N sample messages heard now; acars clear; acars	  acars feed [N]         ACARS 列表：当前听到的 N 条示例报文；acars clear；acars
+  The radio's own logic may rewrite a register you set (a tune, Battery Save).	  电台自身的逻辑可能会改写你设置的寄存器（调谐、省电）。
+Bench commands: mem mem32 gpio bk si bt rx mic txtest fsk, gps query|nmea|standby:	仅 bench 版本的命令：mem mem32 gpio bk si bt rx mic txtest fsk、gps query|nmea|standby：
+  not in this build; a bench build (bring-up, tx-bench) has them.	  本版本不含；bench 版本（bring-up、tx-bench）提供。
+offset: off, or MHz with a sign, e.g. -0.6	offset：off，或带符号的 MHz，如 -0.6
+split: the TX frequency in MHz	split：发射频率，单位 MHz
+Open the complete settings menu.	打开完整设置菜单。
+After a transmission, watch waits this long with the active slot quiet; Off never waits.	发射结束后，守听等这么久再恢复；关闭则不等。
+Tap a key again for its next letter; * is a space. # for pinyin.	再按键循环字母；* 为空格，按 # 进入拼音。
+Knob: another zone, or none. #: a new zone; *: none.	旋钮：换区域，或不分；按 # 新建区域，按 * 不分区域。
+Learn the full point automatically after a full charge; OK to clear and learn again.	充满电后自动学习满电点；OK 清除学习值并重新学习。
+The last MDC1200 PTT-ID heard on this channel, and how many since power-on.	本信道最后听到的 MDC1200 PTT-ID，以及开机以来收到几条。
+APRS frequency: data only	APRS 频率：只发数据
+MHz carries APRS packets; voice blocks them.	MHz 传 APRS 包，语音盖掉。
+Emergency frequency	应急频率
+MHz is kept for calls.	MHz 留给求救。
+PTT again to transmit	再按 PTT 发射
+Type kHz: 600 is 600 kHz, 5000 is 5 MHz; * for MHz.	打 kHz：600 是 600 kHz，5000 是 5 MHz；* 切 MHz 打小数。
+
+DTMF PTT-ID: off, before, after or both sides of a voice transmission.	DTMF 发 ID 码：关、发射前、发射后或前后。
+DTMF digits sent as the PTT-ID: 0-9, A-D, * and #.	作为 ID 码发送的 DTMF 数字：0-9、A-D、*、#。
+
+A repeater's Morse ID, on the slot's card. Uses more battery.	中继台 CW 呼号，显示在槽位卡上。会更耗电。
