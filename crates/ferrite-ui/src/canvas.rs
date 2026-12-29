@@ -15,7 +15,7 @@ use crate::panel::Panel;
 /// Pixels in one band: 240 x 4.  0.9.9's static data left the 96 KB RAM 22.8 KB for the stack, and the UI's deepest
 /// path with 8-row bands (24.4 KB) ran into the statics: four rows cut both the band and the recording buffer below
 /// it, leaving room for the guard.
-pub const BAND_PX: usize = 480; // 0.9.19-beta46: 2 rows (240x2) frees ~2 KB stack for the boot path with SPI fonts
+pub const BAND_PX: usize = 480; // 0.9.19-beta46: 2 rows (240x2), 960 bytes, leaves stack for the boot path with SPI fonts
 
 /// One band: what the drawing code sees as the panel. Pixels outside the band are dropped; on the host's pass for
 /// text hints (`fwd`), windows and hints go to the real panel and pixels nowhere.
@@ -227,13 +227,6 @@ fn ran() {
     #[cfg(feature = "std")]
     DRAW_RUNS.with(|c| c.set(c.get() + 1));
 }
-
-/// The most of a band buffer a region's recording may take, in pixels (DISP-29): 704, 1,408 bytes. A home card
-/// records 1,228 bytes (the large one, with the APRS card's own body the most), a small one 758; at 480 (960
-/// bytes) every card overflowed and was drawn again for each of its 31 bands — 34 runs of the card code, most
-/// of a SLOT redraw's 140 ms (Oct 23, 2026; measured again Dec 11, 2026). Half a pixel row's worth of slack
-/// keeps a band two rows at least at 96 px wide regions; at 228 it is one row a band, 124 small transfers.
-const REC_MAX_PX: usize = 704;
 
 /// A region's drawing, recorded once and replayed (DISP-29). The drawing code above the primitives (a card's texts,
 /// hashes and layout, in the slow flash on the radio) then runs once per region, not once per band: a home card is
@@ -564,20 +557,27 @@ enum Src<'a> {
 #[inline(never)]
 fn band_out(lcd: &mut dyn Panel, x: i32, y: i32, w: i32, h: i32, bg: u16, draw: &mut dyn FnMut(&mut Band)) {
     let mut buf = [0u16; BAND_PX];
-    // SAFETY: the first REC_MAX_PX pixels as bytes (u8 has no alignment, and any bytes are valid u16s after).
-    let bytes = unsafe { core::slice::from_raw_parts_mut(buf.as_mut_ptr().cast::<u8>(), REC_MAX_PX * 2) };
-    let mut rec = Rec { buf: bytes, n: 0, over: !single_pass(), pending: false };
-    if !rec.over {
+    // The recording shares the band buffer; keep at least one band row (w pixels) after it.
+    // 0.9.19-beta10: BAND_PX shrank to 480 (960 bytes); the old fixed REC_MAX_PX*2 (1408 bytes)
+    // overran the buffer and crashed in split_at_mut while a large card was drawn (beta8).
+    let reserve_px = BAND_PX.saturating_sub(w.max(0) as usize);
+    let mut recorded = 0usize;
+    if reserve_px >= 2 && single_pass() {
+        // SAFETY: reserve_px <= BAND_PX, so this is at most buf.len()*2 bytes; bytes are valid u16s.
+        let bytes = unsafe { core::slice::from_raw_parts_mut(buf.as_mut_ptr().cast::<u8>(), reserve_px * 2) };
+        let mut rec = Rec { buf: bytes, n: 0, over: false, pending: false };
         ran();
         let t0 = crate::prof::now();
         draw(&mut thru(&mut rec));
         crate::prof::add(crate::prof::REC, t0);
+        if !rec.over {
+            recorded = rec.n;
+        }
     }
-    let n = if rec.over { 0 } else { rec.n };
-    let (head, px) = buf.split_at_mut(n.div_ceil(2));
-    if n > 0 {
-        // SAFETY: as above, the recording's bytes.
-        let rec = unsafe { core::slice::from_raw_parts(head.as_ptr().cast::<u8>(), n) };
+    let (head, px) = buf.split_at_mut(recorded.div_ceil(2));
+    if recorded > 0 {
+        // SAFETY: the recording's bytes live in `head`, already part of `buf`.
+        let rec = unsafe { core::slice::from_raw_parts(head.as_ptr().cast::<u8>(), recorded) };
         bands(lcd, px, x, y, w, h, bg, Src::Rec(rec));
     } else {
         bands(lcd, px, x, y, w, h, bg, Src::Draw(draw));
@@ -949,6 +949,27 @@ mod tests {
         for (what, d) in [("wide", &wide as &dyn Fn(&mut dyn Panel)), ("long text", &text), ("pixels", &pixels)] {
             assert!(banded_vs_direct(what, d) > 2, "{what}: drawn per band");
         }
+    }
+
+    /// 0.9.19-beta10: a drawing longer than the 960-byte band buffer (but shorter than the old 1,408-byte
+    /// recording cap) must fall back per band, not overrun the buffer or panic in split_at_mut (beta8).
+    #[test]
+    fn band_recording_larger_than_buffer_draws_per_band() {
+        let mut want = noisy();
+        Gfx::fill(&mut want as &mut dyn Panel, 6, 25, 228, 124, 0);
+        for i in 0..100 {
+            Gfx::fill(&mut want as &mut dyn Panel, 10, 30 + (i % 50) * 2, 100, 2, 0x1234);
+        }
+        let mut fb = noisy();
+        let runs = core::cell::Cell::new(0);
+        banded(&mut fb, 6, 25, 228, 124, 0, |b| {
+            runs.set(runs.get() + 1);
+            for i in 0..100 {
+                b.fill(10, 30 + (i % 50) * 2, 100, 2, 0x1234);
+            }
+        });
+        assert_same(&fb, &want, "overflowing recording");
+        assert!(runs.get() > 1, "over the recording capacity: drawn per band");
     }
 
     /// DISP-29: a new screen's background goes only where nothing opaque is drawn, even with more gaps in a row than
