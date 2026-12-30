@@ -15,7 +15,13 @@ use crate::panel::Panel;
 /// Pixels in one band: 240 x 4.  0.9.9's static data left the 96 KB RAM 22.8 KB for the stack, and the UI's deepest
 /// path with 8-row bands (24.4 KB) ran into the statics: four rows cut both the band and the recording buffer below
 /// it, leaving room for the guard.
-pub const BAND_PX: usize = 480; // 0.9.19-beta46: 2 rows (240x2), 960 bytes, leaves stack for the boot path with SPI fonts
+pub const BAND_PX: usize = 480; // 0.9.19-beta46: 2 rows (240x2) frees ~2 KB stack for the boot path with SPI fonts
+
+/// `band_out`'s own buffer: 240 x 4 (1,920 bytes). Kept apart from [`BAND_PX`] so the boot path
+/// (`fresh` + `band_rec`) keeps its smaller buffers, while a home card's 1,228-byte recording still
+/// fits (at 960 px, a 228 px card leaves 732 px = 1,464 bytes for the recording, then a band row).
+/// 0.9.19-beta11: with this the SLOT key draws each card once again instead of once per band.
+const BAND_OUT_PX: usize = 960;
 
 /// One band: what the drawing code sees as the panel. Pixels outside the band are dropped; on the host's pass for
 /// text hints (`fwd`), windows and hints go to the real panel and pixels nowhere.
@@ -556,14 +562,17 @@ enum Src<'a> {
 /// [`banded`]'s bands: the buffer, and the recording at its start, live in this frame alone.
 #[inline(never)]
 fn band_out(lcd: &mut dyn Panel, x: i32, y: i32, w: i32, h: i32, bg: u16, draw: &mut dyn FnMut(&mut Band)) {
-    let mut buf = [0u16; BAND_PX];
+    let mut buf = [0u16; BAND_OUT_PX];
     // The recording shares the band buffer; keep at least one band row (w pixels) after it.
-    // 0.9.19-beta10: BAND_PX shrank to 480 (960 bytes); the old fixed REC_MAX_PX*2 (1408 bytes)
-    // overran the buffer and crashed in split_at_mut while a large card was drawn (beta8).
-    let reserve_px = BAND_PX.saturating_sub(w.max(0) as usize);
+    // 0.9.19-beta10: never assume the old fixed 704 px recording fits: bound it by what the band
+    // buffer leaves after one row. beta8's 480-px band overran its 960-byte buffer and crashed in
+    // split_at_mut; this buffer is 960 px (1,920 bytes), so a 228 px card leaves 732 px (1,464
+    // bytes) for its 1,228-byte recording and a band row. 0.9.19-beta11: `fresh`/`band_rec` stay
+    // at BAND_PX (480), keeping the boot-path stack saving of beta8.
+    let reserve_px = BAND_OUT_PX.saturating_sub(w.max(0) as usize);
     let mut recorded = 0usize;
     if reserve_px >= 2 && single_pass() {
-        // SAFETY: reserve_px <= BAND_PX, so this is at most buf.len()*2 bytes; bytes are valid u16s.
+        // SAFETY: reserve_px <= BAND_OUT_PX, so this is at most buf.len()*2 bytes; bytes are valid u16s.
         let bytes = unsafe { core::slice::from_raw_parts_mut(buf.as_mut_ptr().cast::<u8>(), reserve_px * 2) };
         let mut rec = Rec { buf: bytes, n: 0, over: false, pending: false };
         ran();
@@ -957,15 +966,15 @@ mod tests {
     fn band_recording_larger_than_buffer_draws_per_band() {
         let mut want = noisy();
         Gfx::fill(&mut want as &mut dyn Panel, 6, 25, 228, 124, 0);
-        for i in 0..100 {
-            Gfx::fill(&mut want as &mut dyn Panel, 10, 30 + (i % 50) * 2, 100, 2, 0x1234);
+        for i in 0..400 {
+            Gfx::fill(&mut want as &mut dyn Panel, 10, 30 + (i % 50) * 2, 100, 2, 0x1234 + i as u16);
         }
         let mut fb = noisy();
         let runs = core::cell::Cell::new(0);
         banded(&mut fb, 6, 25, 228, 124, 0, |b| {
             runs.set(runs.get() + 1);
-            for i in 0..100 {
-                b.fill(10, 30 + (i % 50) * 2, 100, 2, 0x1234);
+            for i in 0..400 {
+                b.fill(10, 30 + (i % 50) * 2, 100, 2, 0x1234 + i as u16);
             }
         });
         assert_same(&fb, &want, "overflowing recording");
