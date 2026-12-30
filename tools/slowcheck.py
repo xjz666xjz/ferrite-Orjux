@@ -31,6 +31,7 @@ SLOW_CALLS = {
     "chip::heard_tone": "heard-tone decode for the tone hint (TSRCH-12)",
     "gpspower": "GPS power decision, a few times a second (GPS-26 to -33)",
     "store::part_read": "the SSB patch read from SPI, once per switch to a sideband (HF-19)",
+    "FlashStore<ferrite::store::Chip, ferrite_app::radio_data::RadioData>>::part_read": "the SSB patch read from SPI, once per switch to a sideband (HF-19): the FlashStore method part_read_tail calls",
     "part::read_body": "the pager's Chinese table on the SPI flash (Orjux beta10): 2 bytes per character decoded, a 16-entry cache, no character when the chip is busy",
     "chipown": "chip owner table: a claim or release once a tick per decoder, at a key-up and an unkey (TX-49.2)",
     "Radio>::own_step": "chip owner table: a decoder's claim or release, once a tick (TX-49.2)",
