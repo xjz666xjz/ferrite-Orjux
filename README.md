@@ -7,16 +7,15 @@
 
 <p align="center"><b>适用于 Radtel RT-950 Pro 的免费开源固件</b> · ORJUX 0.9.19 分支</p>
 <p align="center">
-  <a href="http://117.50.56.213/git/ORJUX/ferrite-Orjux/releases">下载发行版</a> ·
-  <a href="http://117.50.56.213/git/ORJUX/ferrite-Orjux">源码仓库</a> ·
-  <a href="DEVELOPING.md">开发文档</a>
+  <a href="http://117.50.56.213/git/ORJUX/ferrite-Orjux">前往ORJUX社区下载发行版</a> ·
+  <a href="http://117.50.56.213/git/ORJUX/ferrite-Orjux">ORJUX社区源码仓库</a> 
 </p>
 
-> **当前版本：0.9.19-beta15。** 固件已在 ORJUX 社区成员自用的手台上长期运行，包含收发功能。更新前请先完整备份手台数据，并保留备份文件。
+> 固件已在 ORJUX 社区成员自用的手台上长期运行。更新前请先完整备份手台数据，并保留备份文件。
 
 ## 快速上手
 
-1. 打开[发行版页面](http://117.50.56.213/git/ORJUX/ferrite-Orjux/releases)，下载最新版全端压缩包。
+1. 打开[发行版页面](http://117.50.56.213/git/ORJUX/ferrite-Orjux)，下载最新版全端压缩包。
 2. 解压后运行写频器 **Orjux Console**（压缩包内提供 Windows x64/x86、macOS、Android 版本）。
 3. 用写频线连接手台，进入「安装」页面，先完成整机备份并保存备份文件。
 4. 选择固件包安装：简体中文/英文用户使用 `OrjuxFerrite-0.9.19-betaXX.orj`，繁体中文用户使用 `OrjuxFerrite-0.9.19-繁中-betaXX.orj`。
@@ -50,13 +49,13 @@ sha256sum -c SHA256SUMS.txt
 
 ## F437 扩容版
 
-除了本仓库开源的 F403A 版本，ORJUX 还提供 **F437 扩容版**固件，面向将主控替换为 **AT32F437VMT7**（LQFP100，pin-to-pin 兼容原 AT32F403A）的 RT-950 Pro / 宾特 BT9000。F437 版拥有更大的片内 Flash（应用分区约 1.74 MB），界面与功能随主线同步更新。该版本不开源，不单独设立仓库，随全端压缩包一并发布。
+除了本仓库开源的 F403A 版本，ORJUX 还提供 **F437 扩容版**固件，面向将主控替换为 **AT32F437VMT7**（LQFP100，pin-to-pin 兼容原 AT32F403A）的 RT-950 Pro / 宾特 BT9000。F437 版拥有更大的片内 Flash（应用分区约 1.74 MB），界面与功能随主线同步更新。该版本不开源，不单独设立仓库，随全端压缩包一并发布。位于压缩包内orjuxboot文件夹，写频器需在顶部切换为4+16。
 
 > **注意：F437 扩容版与 F403A 原版固件不能混刷。** 没有更换主控的机器请使用 F403A 固件包。
 
 ## OrjuxBootloader
 
-如果需要 **OrjuxBootloader**，可以扫描下方二维码加群联系我：
+如果需要 **OrjuxBootloader**或者需要技术支持，欢迎扫描下方二维码加群联系我们：
 
 <p align="center">
   <img src="assets/qr/orjux-wechat-group.png" alt="Orjux Ferrite 固件交流群微信二维码" width="260">
