@@ -50,12 +50,9 @@ sha256sum -c SHA256SUMS.txt
 
 ## F437 扩容版
 
-除了本仓库的 F403A 版本，ORJUX 还维护了 **F437 扩容版**固件包，面向将主控替换为 **AT32F437VMT7**（LQFP100，pin-to-pin 兼容原 AT32F403A）的 RT-950 Pro / 宾特 BT9000。F437 版拥有更大的片内 Flash（应用分区约 1.74 MB），界面与功能随主线同步维护，但使用独立仓库和独立全端包发布：
+除了本仓库开源的 F403A 版本，ORJUX 还提供 **F437 扩容版**固件，面向将主控替换为 **AT32F437VMT7**（LQFP100，pin-to-pin 兼容原 AT32F403A）的 RT-950 Pro / 宾特 BT9000。F437 版拥有更大的片内 Flash（应用分区约 1.74 MB），界面与功能随主线同步更新。该版本不开源，不单独设立仓库，随全端压缩包一并发布。
 
-- 源码仓库：[ORJUX/ferrite-Orjux-F437](http://117.50.56.213/git/ORJUX/ferrite-Orjux-F437)
-- 发行版：[ferrite-Orjux-F437 Releases](http://117.50.56.213/git/ORJUX/ferrite-Orjux-F437/releases)
-
-> **注意：F437 扩容版与 F403A 原版固件不能混刷。** 没有更换主控的机器请使用本仓库的固件包；扩容版的具体版本请以 F437 仓库的发行版为准。
+> **注意：F437 扩容版与 F403A 原版固件不能混刷。** 没有更换主控的机器请使用 F403A 固件包。
 
 ## OrjuxBootloader
 
