@@ -1,66 +1,78 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logo/ferrite-lockup-dark.svg">
-    <img alt="Ferrite" src="assets/logo/ferrite-lockup-light.svg" width="420">
+    <img alt="Orjux Ferrite" src="assets/logo/ferrite-lockup-light.svg" width="420">
   </picture>
 </p>
 
-<p align="center"><b>Free firmware for the Radtel RT-950 Pro</b>, source public.</p>
-<p align="center"><a href="https://www.radtels.com/products/radtel-rt-950-pro-27mhz-tx-rx-10w-walkie-talkie-am-fm-usb-lsb-cw-receive-gps-aprs-wireless-bluetooth-phone-programming-noaa-two-way-radio?ref=FERRITEFW&variant=44669996794064">Get the RT-950 Pro from Radtel</a> · <a href="https://discord.gg/fYygBVD2Kx">Discord</a></p>
+<p align="center"><b>适用于 Radtel RT-950 Pro 的免费开源固件</b> · ORJUX 0.9.19 分支</p>
+<p align="center">
+  <a href="http://117.50.56.213/git/ORJUX/ferrite-Orjux/releases">下载发行版</a> ·
+  <a href="http://117.50.56.213/git/ORJUX/ferrite-Orjux">源码仓库</a> ·
+  <a href="DEVELOPING.md">开发文档</a>
+</p>
 
-> **Status: 0.9, the first public release.** Ferrite runs every day on our own radios, transmit included. Expect
-> rough edges, and keep your backup.
+> **当前版本：0.9.19-beta15。** 固件已在 ORJUX 社区成员自用的手台上长期运行，包含收发功能。更新前请先完整备份手台数据，并保留备份文件。
 
-## Start here: use Ferrite on your radio
+## 快速上手
 
-1. **Get Ferrite Console**, the companion app, from its [Releases page](https://github.com/FerriteFW/console/releases): the macOS `.dmg`, the Linux `.AppImage` or the Windows portable `.exe`.
-2. **Connect the radio** with its programming cable.
-3. **Open Install.** Console backs up the whole radio first and won't go on until you've saved that file. Then it installs Ferrite.
-4. **Read the user guide** for first-run setup, the keys and every feature.
+1. 打开[发行版页面](http://117.50.56.213/git/ORJUX/ferrite-Orjux/releases)，下载最新版全端压缩包。
+2. 解压后运行写频器 **Orjux Console**（压缩包内提供 Windows x64/x86、macOS、Android 版本）。
+3. 用写频线连接手台，进入「安装」页面，先完成整机备份并保存备份文件。
+4. 选择固件包安装：简体中文/英文用户使用 `OrjuxFerrite-0.9.19-betaXX.orj`，繁体中文用户使用 `OrjuxFerrite-0.9.19-繁中-betaXX.orj`。
+5. 安装完成后按屏幕提示完成首次设置。需要恢复原厂固件时，在写频器的「恢复原厂」页面用之前的备份还原即可。
 
-Going back to stock: Console's Back to stock page puts your backup and the stock firmware back.
+## 主要功能
 
-Help: the [Ferrite Discord](https://discord.gg/fYygBVD2Kx). Bugs: [GitHub issues](https://github.com/FerriteFW/ferrite/issues) (see CONTRIBUTING.md for what to send).
+- **三时隙收发**：A、B、C 三个时隙可同时接收 2～3 路信号，每个时隙独立设置频率或信道。
+- **发射功能**：支持已验证频段发射、中继频差、CTCSS/DCS 亚音、跨段中继和发射超时提醒。
+- **信道与扫描**：信道、区域管理，扫描和频谱显示。
+- **APRS**：信标、带确认的消息、收到台站列表、数字中继、FX.25，以及蓝牙或有线 KISS。
+- **多模式接收**：任意时隙收听 FM 广播、HF 接收（AM/SSB/CW）、美国/加拿大天气预警、GPS。
+- **中文体验**：中文界面与实时翻译；12 宫格双色图标一级菜单，图标数据存放于外置 SPI Flash。
+- **低功耗**：空闲时处理器自动降频，待机电流约 19 mA（原厂约 64 mA）。
 
-## What it does
+## 发行版说明
 
-- Three slots, A, B and C: receive on two or three at once, each with its own frequency or channel.
-- Transmit on the tested bands: repeater offsets, tones, a crossband repeater, a timeout warning.
-- Channels and zones, scanning and a band scope.
-- APRS on the radio: beacons, messages with acks, stations heard, digipeating, FX.25, KISS over Bluetooth or the cable.
-- FM broadcast on any slot, HF receive (AM, SSB and CW), weather alerts (US and Canada), GPS.
-- Battery: the processor slows down when nothing needs it (idle current about 19 mA, down from 64).
+每个版本提供一个全端压缩包，包含：
 
-## Releases
+- 简体中文/英文与繁体中文 `.orj` 固件（内附配套 SPI 部件，例如菜单图标 `hub-icons.bin`）
+- Windows x64/x86、macOS、Android 写频器
+- 群二维码、orjuxboot 与 `SHA256SUMS.txt`
 
-Each release is one update file, `ferrite-VERSION.ffw`: the firmware and its data, signed. Console checks the signature before installing anything.
-
-Releases also carry the build report (`build-report.html`: tests, flash and memory use), `SHA256SUMS` and its signature. To check by hand:
+固件使用 ORJUX 发布密钥签名，写频器会在安装前校验签名。校验文件可执行：
 
 ```sh
-minisign -Vm SHA256SUMS -P RWQbhRdY9EcsW+Has6GdiIJMPCVPZltho1Lv4lkOpBYls0fxgxZ6Tvai
+sha256sum -c SHA256SUMS.txt
 ```
 
-Ferrite's public key (ID `5B2C47F45817851B`) is also in [`minisign.pub`](minisign.pub).
+## 安全须知
 
-## Safety
+- 上电时发射功能会被首先锁定，发生异常时自动回到安全状态。
+- 不会写入原厂校准数据（SPI `0x00F000–0x00FFFF`）和 Bootloader 更新区（`0x300000` 以上）。
+- 频段、功率、发射超时和电池保护等发射限制由固件本身检查。
+- **刷机前务必先备份整机数据，并确认备份文件能够正常打开。**
 
-- At power-on the transmitter is held off before anything else runs. A fault returns the radio to that safe state.
-- Factory calibration and the bootloader's update area are never written.
-- Transmit limits (bands, power, timeout, battery) are checked in the firmware itself.
+## 开发
 
-## For developers
+固件使用 Rust 编写，基于 [Embassy](https://embassy.dev)，运行于 AT32F403A。
 
-Building, testing, the code's layout and how to put your own build on a radio: [DEVELOPING.md](DEVELOPING.md). The commands: `just --list`; first time: `just setup`.
+- 首次准备：`just setup`
+- 查看命令：`just --list`
+- 运行测试：`cargo test`
+- 启动图形模拟器：`cargo simw`
+- 生成全部界面预览图：`cargo sim`
+- 构建可刷写固件（无 vt100 的 tx 版本）：`VER=0.9.19-betaXX sh tools/mkbtf.sh tx no-vt100`
 
-## Contributing
+代码结构、构建、测试与刷写说明见 [DEVELOPING.md](DEVELOPING.md)。
 
-Issues are what help most: bugs, ideas, design suggestions and fixes. We'd rather have an issue than an AI-generated pull request: [CONTRIBUTING.md](CONTRIBUTING.md).
+## 反馈与贡献
 
-## Licence
+欢迎在 [ORJUX Git 仓库](http://117.50.56.213/git/ORJUX/ferrite-Orjux) 提交 Issue 反馈 Bug、功能建议或改进方案。提交代码前请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
-[PolyForm Noncommercial 1.0.0](LICENSE.md): free for any noncommercial use. Selling Ferrite, shipping it on radios for sale or selling a service built on it needs a commercial licence. Copyright 2026 Alex Harvey.
+## 许可证与致谢
 
-The firmware includes others' work under their own licences (Rust crates, fonts): [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md).
-
-The names "Ferrite", "Ferrite Console" and "Ferrite Pocket" and the logo are for FerriteFW's own releases: a changed build takes another name ([TRADEMARKS.md](TRADEMARKS.md)).
+- 本项目基于上游 [Ferrite](https://github.com/FerriteFW/ferrite)，遵循 [PolyForm Noncommercial 1.0.0](LICENSE.md) 许可证：允许任何非商业用途；销售固件、随手台预装销售或提供基于本固件的商业服务需要获得商业授权。上游版权归 Alex Harvey 所有。
+- ORJUX 分支的修改与维护由 ORJUX 社区完成。
+- 固件包含其他开源项目（Rust crates、字体等），其许可证见 [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md)。
+- “Ferrite”“Ferrite Console”“Ferrite Pocket”及原版 Logo 用于 FerriteFW 官方发行版；修改后的构建请使用其他名称，详见 [TRADEMARKS.md](TRADEMARKS.md)。
