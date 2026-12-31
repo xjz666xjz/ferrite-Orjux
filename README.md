@@ -28,6 +28,7 @@
 - **发射功能**：支持已验证频段发射、中继频差、CTCSS/DCS 亚音、跨段中继和发射超时提醒。
 - **信道与扫描**：信道、区域管理，扫描和频谱显示。
 - **APRS**：信标、带确认的消息、收到台站列表、数字中继、FX.25，以及蓝牙或有线 KISS。
+- **FT8**：支持 FT8 接收与解码监测（仅接收）。
 - **多模式接收**：任意时隙收听 FM 广播、HF 接收（AM/SSB/CW）、美国/加拿大天气预警、GPS。
 - **中文体验**：中文界面与实时翻译；12 宫格双色图标一级菜单，图标数据存放于外置 SPI Flash。
 - **低功耗**：空闲时处理器自动降频，待机电流约 19 mA（原厂约 64 mA）。
@@ -45,6 +46,23 @@
 ```sh
 sha256sum -c SHA256SUMS.txt
 ```
+
+## F437 扩容版
+
+除了本仓库的 F403A 版本，ORJUX 还维护了 **F437 扩容版**固件包，面向将主控替换为 **AT32F437VMT7**（LQFP100，pin-to-pin 兼容原 AT32F403A）的 RT-950 Pro / 宾特 BT9000。F437 版拥有更大的片内 Flash（应用分区约 1.74 MB），界面与功能随主线同步维护，但使用独立仓库和独立全端包发布：
+
+- 源码仓库：[ORJUX/ferrite-Orjux-F437](http://117.50.56.213/git/ORJUX/ferrite-Orjux-F437)
+- 发行版：[ferrite-Orjux-F437 Releases](http://117.50.56.213/git/ORJUX/ferrite-Orjux-F437/releases)
+
+> **注意：F437 扩容版与 F403A 原版固件不能混刷。** 没有更换主控的机器请使用本仓库的固件包；扩容版的具体版本请以 F437 仓库的发行版为准。
+
+## OrjuxBootloader
+
+如果需要 **OrjuxBootloader**，可以扫描下方二维码加入 QQ 群联系我：
+
+<p align="center">
+  <img src="assets/qr/orjux-qq-group.png" alt="Orjux 创作与开发交流群二维码" width="260">
+</p>
 
 ## 安全须知
 
