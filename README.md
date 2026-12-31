@@ -30,7 +30,8 @@
 - **APRS**：信标、带确认的消息、收到台站列表、数字中继、FX.25，以及蓝牙或有线 KISS。
 - **FT8**：支持 FT8 接收与解码监测（仅接收）。
 - **多模式接收**：任意时隙收听 FM 广播、HF 接收（AM/SSB/CW）、美国/加拿大天气预警、GPS。
-- **中文体验**：中文界面与实时翻译；12 宫格双色图标一级菜单，图标数据存放于外置 SPI Flash。
+- **中文体验**：中文界面与实时翻译。
+- **九宫格彩色直观菜单**：彩色双色图标一级菜单，一屏直达常用功能；图标数据存放于外置 SPI Flash。
 - **低功耗**：空闲时处理器自动降频，待机电流约 19 mA（原厂约 64 mA）。
 
 ## 发行版说明
@@ -58,11 +59,14 @@ sha256sum -c SHA256SUMS.txt
 
 ## OrjuxBootloader
 
-如果需要 **OrjuxBootloader**，可以扫描下方二维码加入 QQ 群联系我：
+如果需要 **OrjuxBootloader**，可以扫描下方二维码加群联系我：
 
 <p align="center">
-  <img src="assets/qr/orjux-qq-group.png" alt="Orjux 创作与开发交流群二维码" width="260">
+  <img src="assets/qr/orjux-wechat-group.png" alt="Orjux Ferrite 固件交流群微信二维码" width="260">
+  <img src="assets/qr/orjux-qq-group.png" alt="Orjux 创作与开发交流群 QQ 二维码" width="260">
 </p>
+
+<p align="center">微信群（左） · QQ 群（右）</p>
 
 ## 安全须知
 
