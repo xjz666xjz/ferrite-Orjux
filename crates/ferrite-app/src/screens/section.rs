@@ -23,7 +23,7 @@ pub struct Section {
 
 impl Section {
     fn area(self) -> (u8, u8, u8) {
-        match TILES[(self.tile as usize) % TILES.len()].2 {
+        match TILES[(self.tile as usize) % TILES.len()].1 {
             Area::Rows(g, s, n) => (g, s, n),
             Area::Go(_) => (1, 1, 6),
         }

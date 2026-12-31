@@ -523,7 +523,7 @@ pub fn enter(dest: Dest, app: &mut App) -> Screen {
         Dest::Group(g) => Screen::Group(super::groups::Group { g: g.clamp(1, 9), sub: 0, row: 0 }),
         Dest::Hub => Screen::Hub(super::hub::Hub { page: 0, cell: 0 }),
         Dest::Section(t) => {
-            let (_, s, _) = match super::hub::TILES[(t as usize) % super::hub::TILES.len()].2 {
+            let (_, s, _) = match super::hub::TILES[(t as usize) % super::hub::TILES.len()].1 {
                 super::hub::Area::Rows(g, s, n) => (g, s, n),
                 super::hub::Area::Go(_) => (1, 1, 6),
             };

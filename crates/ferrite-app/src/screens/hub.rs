@@ -46,19 +46,19 @@ pub(crate) enum Skill {
 }
 
 /// 12 格：标签、短说明、打开什么。第 1 格「频道」，第 11 格「高级」，第 12 格「关于」。
-pub(crate) const TILES: [(&str, &str, Area); 12] = [
-    ("频道", "快捷设置", Area::Go(Dest::Quick)),
-    ("扫描", "监视恢复", Area::Go(Dest::Group(1))),
-    ("信道", "区域广播", Area::Go(Dest::Group(2))),
-    ("工具", "频谱卫星", Area::Go(Dest::Group(3))),
-    ("APRS", "台站信标", Area::Go(Dest::Group(5))),
-    ("GPS", "位置时区", Area::Go(Dest::Group(6))),
-    ("显示", "主题背光", Area::Go(Dest::Group(7))),
-    ("发射", "超时呼号", Area::Go(Dest::Group(8))),
-    ("系统", "按键链接", Area::Go(Dest::Group(9))),
-    ("FT8", "数字通联", Area::Go(Dest::Ft8)),
-    ("高级", "静噪校准", Area::Go(Dest::Sub(9, 9))),
-    ("关于", "版本自检", Area::Go(Dest::About)),
+pub(crate) const TILES: [(&str, Area); 12] = [
+    ("频道", Area::Go(Dest::Quick)),
+    ("扫描", Area::Go(Dest::Group(1))),
+    ("信道", Area::Go(Dest::Group(2))),
+    ("工具", Area::Go(Dest::Group(3))),
+    ("APRS", Area::Go(Dest::Group(5))),
+    ("GPS", Area::Go(Dest::Group(6))),
+    ("显示", Area::Go(Dest::Group(7))),
+    ("发射", Area::Go(Dest::Group(8))),
+    ("系统", Area::Go(Dest::Group(9))),
+    ("FT8", Area::Go(Dest::Ft8)),
+    ("高级", Area::Go(Dest::Sub(9, 9))),
+    ("关于", Area::Go(Dest::About)),
 ];
 
 /// 12 格对应的话机键盘键帽：3×4 正好是 1-9 / * / 0 / #。
@@ -88,8 +88,8 @@ const GAP_X: i32 = 4;
 const GAP_Y: i32 = 4;
 const COLS: i32 = 3;
 const CELLS: u8 = 12;
-/// 每格图标徽章边长；24×24 字形居中，留 2 px 圆角边。
-const BADGE_SIZE: i32 = 28;
+/// 每格图标徽章边长；24×24 字形居中，留 4 px 圆角边。
+const BADGE_SIZE: i32 = 32;
 
 /// 一级菜单：一页 12 格（`page` 留作键位状态，恒为 0）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -109,7 +109,7 @@ impl Hub {
     }
 
     fn open(app: &mut App, tile: u8) {
-        match TILES[(tile as usize) % TILES.len()].2 {
+        match TILES[(tile as usize) % TILES.len()].1 {
             Area::Rows(..) => app.open(Dest::Section(tile)),
             Area::Go(d) => app.open(d),
         }
@@ -248,18 +248,16 @@ impl View for Hub {
             if !app.dirty(R_ROW + i as usize, Mix::new().h(&on).h(&x).h(&y).h(&theme).get() | 2) {
                 continue;
             }
-            let (label, sub, _) = TILES[i as usize];
+            let (label, _) = TILES[i as usize];
             let (bg, border, hi) = if on { (LINE, BLUE, BLUE) } else { (BG, LINE, TEXT) };
             lcd.frame_r(x, y, TILE_W, TILE_H, 4, border);
             lcd.fill_r(x + 3, y + 3, TILE_W - 6, TILE_H - 6, 2, bg);
-            Self::icon(lcd, i as usize, x + (TILE_W - BADGE_SIZE) / 2, y + 3);
+            Self::icon(lcd, i as usize, x + (TILE_W - BADGE_SIZE) / 2, y + 4);
             // 键帽角标：1-9 / * / 0 / #
             lcd.text4(x + TILE_W - 12, y + 12, KEYS[i as usize].as_bytes(), &UI_12B, if on { BLUE } else { SUB }, bg);
             let lw = text4_width(label.as_bytes(), &UI_15B);
-            let sw = text4_width(sub.as_bytes(), &UI_12);
             // 只画文字行框内，避免行框底色盖住图标底边和卡片下边框（实机/预览底部缺一块）。
-            lcd.text4_rows(x + (TILE_W - lw) / 2, y + 48, label.as_bytes(), &UI_15B, hi, bg, y + 32, y + 50);
-            lcd.text4_rows(x + (TILE_W - sw) / 2, y + 61, sub.as_bytes(), &UI_12, SUB, bg, y + 48, y + 62);
+            lcd.text4_rows(x + (TILE_W - lw) / 2, y + 55, label.as_bytes(), &UI_15B, hi, bg, y + 38, y + 56);
         }
     }
 
@@ -299,9 +297,8 @@ mod tests {
         let (x, y) = Hub::corner(11);
         assert!(X0 >= 4 && x + TILE_W <= 240 - 4, "columns fit the screen");
         assert!(Y0 >= 20 && y + TILE_H <= 294, "rows fit above the hint bar with breathing room");
-        for (label, sub, _) in TILES.iter() {
+        for (label, _) in TILES.iter() {
             assert!(text4_width(label.as_bytes(), &UI_15B) <= TILE_W - 8, "{label}");
-            assert!(text4_width(sub.as_bytes(), &UI_12) <= TILE_W - 8, "{sub}");
         }
     }
 }
