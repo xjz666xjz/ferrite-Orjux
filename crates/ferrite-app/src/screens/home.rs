@@ -640,7 +640,8 @@ impl View for Home {
                     app.screen = Screen::Info(super::info::Info { page: super::info::Page::Help(super::help::Help::Digits) });
                 }
             }
-            (Key::Menu, Short) => app.screen = Screen::Quick(super::quick::Quick { row: 0 }), // MENU-1
+            // Orjux 12 宫格：OK 直达一级图形菜单（原快捷设置 9 行收进第 1 格「频道」）。
+            (Key::Menu, Short) => app.open(Dest::Advanced), // 12 宫格图形菜单
             (Key::Menu, Long) => app.screen = Screen::Advanced(super::advanced::Advanced { row: 0, from_quick: false }), // MENU-2
             // BCR-25.2：正在听调频广播时，S2 短按直接进短波（HF）模式，省掉 MENU 0 3 3；
             // 其它频率上仍是扫描（SCAN-1）。进 HF 后 S1 照旧循环 LW/MW/短波米波段。

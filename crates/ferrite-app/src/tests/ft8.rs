@@ -33,7 +33,7 @@ fn cfg(t: &T) -> ferrite_core::msg::Ft8DspCfg {
 #[test]
 fn hub_tile_opens_ft8() {
     let mut t = T::new();
-    t.app.screen = Screen::Hub(crate::screens::hub::Hub { page: 0, cell: 8 });
+    t.app.screen = Screen::Hub(crate::screens::hub::Hub { page: 0, cell: 9 });
     t.tap(Key::Menu);
     assert!(matches!(t.app.screen(), Screen::Ft8(_)));
 }
