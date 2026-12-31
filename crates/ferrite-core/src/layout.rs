@@ -114,6 +114,9 @@ pub const MAP4: Range<u32> = 0x1D_8000..0x23_C000;
 pub const LANGUAGES: Range<u32> = 0x23_C000..0x24_0000;
 /// The boot animation and custom screens (planned).
 pub const SCREENS: Range<u32> = 0x24_0000..0x28_0000;
+/// 一级 12 宫格菜单图标（Orjux 0.9.19-beta15）：`SCREENS` 里 TERM 之后、BOOT_SCREEN 之前的 8 KB
+/// （0x24E000-0x250000），外置 SPI Flash 部件 `hub-icons.bin`（[`crate::part::HUBICON`]）。
+pub const HUBICON: Range<u32> = SCREENS.start + 0xE000..SCREENS.start + 0x1_0000;
 /// Orjux 0.9.16-beta13：机主自己的全屏开机图片（`bootscr.bin`，240 x 320 256 色，FIMG 头 format 2）。放在
 /// [`SCREENS`] 里 logo（前 32 KB）和终端模板（再 32 KB）之后的空段：不动 8 KB 的旧 112 px 槽，也不动紧接
 /// 着它的 72 KB 诊断日志区。75.5 KB 实际用到。

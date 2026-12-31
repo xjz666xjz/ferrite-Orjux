@@ -1,14 +1,14 @@
 // Generated compact 24x24 2-bit glyph masks for the 12-grid menu icons (Phosphor duotone, MIT).
 // Badge background is drawn with Panel::fill_r; masks hold only the white glyph coverage 0..3.
-pub const ICON_SIZE: i32 = 32;
 pub const GLYPH_SIZE: usize = 24;
-#[inline(always)]
-pub const fn icon_color(idx: usize) -> u16 {
-    HUB_COLORS[idx % 12]
-}
+/// 外置部件体布局：先是 12 个 RGB565 颜色（24 B，小端），后面紧跟 12 张 24×24 2-bit 遮罩。
+pub const COLORS_BYTES: u32 = 24;
+pub const MASK_BYTES: u32 = 144;
+#[cfg(not(target_os = "none"))]
 pub static HUB_COLORS: [u16; 12] = [
     0xFB8A, 0x0D3D, 0x633E, 0xF4E1, 0x15D4, 0xEA53, 0x8AFE, 0xEA28, 0x63B1, 0x262B, 0xDA3D, 0x320A,
 ];
+#[cfg(not(target_os = "none"))]
 pub static HUB_MASKS: [[u8; 144]; 12] = [
     [
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -323,3 +323,16 @@ pub static HUB_MASKS: [[u8; 144]; 12] = [
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     ],
 ];
+
+/// 主机侧（模拟器/打包器/测试）：把紧凑图标打成外置 SPI 部件 `hub-icons.bin` 的 body。
+#[cfg(not(target_os = "none"))]
+pub fn body() -> alloc::vec::Vec<u8> {
+    let mut v = alloc::vec::Vec::with_capacity(COLORS_BYTES as usize + 12 * MASK_BYTES as usize);
+    for c in HUB_COLORS {
+        v.extend_from_slice(&c.to_le_bytes());
+    }
+    for m in HUB_MASKS {
+        v.extend_from_slice(&m);
+    }
+    v
+}

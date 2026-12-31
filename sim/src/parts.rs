@@ -19,6 +19,7 @@ pub fn bodies() -> Vec<(Kind, Vec<u8>)> {
                 b"FPYN" => ferrite_app::pinyin::BODY.to_vec(),
                 b"FFNT" => ferrite_ui::assets::FONT_BODY.to_vec(),
                 b"FGBZ" => ferrite_core::pagerzh::TABLE.to_vec(),
+                b"FHUB" => ferrite_app::screens::hub::icons_body(),
                 m => panic!("no body for part {m:?}"),
             };
             (k.clone(), body)

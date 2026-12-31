@@ -48,8 +48,8 @@ pub const ZHLIVE: Kind = Kind { magic: *b"FZHL", file: "zhlive.bin", slot: crate
 
 /// The boot logo's two masks: the first 32 KB of layout 3's boot screens region.
 pub const LOGO: Kind = Kind { magic: *b"FLGO", file: "logo.bin", slot: crate::layout::SCREENS.start..crate::layout::SCREENS.start + 0x8000 };
-/// The terminal's page templates (TERM-47): the next 32 KB of the boot screens region.
-pub const TERM: Kind = Kind { magic: *b"FVTP", file: "term-vt.bin", slot: crate::layout::SCREENS.start + 0x8000..crate::layout::SCREENS.start + 0x1_0000 };
+/// The terminal's page templates (TERM-47): the next 24 KB of the boot screens region.
+pub const TERM: Kind = Kind { magic: *b"FVTP", file: "term-vt.bin", slot: crate::layout::SCREENS.start + 0x8000..crate::layout::SCREENS.start + 0xE000 };
 
 /// Predictive text's words (decision 345): layout 3's dictionary region (64 KB at 0x0B0000).
 pub const DICT: Kind = Kind { magic: *b"FDIC", file: "words-en.bin", slot: crate::layout::DICTIONARY };
@@ -65,8 +65,11 @@ pub const FONT: Kind = Kind { magic: *b"FFNT", file: "fonts.bin", slot: crate::l
 /// MCU 闪存里原先只有一级字的 7.5 KB，二级字 6 KB 装不下；整张表放这里，两级都带全。
 pub const GBZH: Kind = Kind { magic: *b"FGBZ", file: "gb.bin", slot: crate::layout::GBZH };
 
+/// 一级 12 宫格菜单图标（Orjux 0.9.19-beta15）：24×24 2-bit 字形遮罩 + 12 色 RGB565，外置 SPI Flash。
+pub const HUBICON: Kind = Kind { magic: *b"FHUB", file: "hub-icons.bin", slot: crate::layout::HUBICON };
+
 /// Every kind, in the order [`mount`]'s bits and the `.ffw`'s parts list them.
-pub const KINDS: [Kind; 7] = [TEXT, LOGO, TERM, DICT, PINYIN, FONT, GBZH];
+pub const KINDS: [Kind; 8] = [TEXT, LOGO, TERM, DICT, PINYIN, FONT, GBZH, HUBICON];
 
 /// The owner's own boot picture (0.9.11-beta3): not one of [`KINDS`], because it is written by Console alone and
 /// must outlive every firmware update. Its header keeps the build of whoever wrote it, but [`mount_custom`] reads

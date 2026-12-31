@@ -18,6 +18,8 @@
 
 #[cfg(test)]
 extern crate std;
+#[cfg(not(target_os = "none"))]
+extern crate alloc;
 
 // `txt!` and `txtc!` (the text pack, build.rs): before the modules, which use them.
 include!(concat!(env!("OUT_DIR"), "/txt_macros.rs"));

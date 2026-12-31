@@ -17,11 +17,14 @@ use crate::chan::ChannelStore;
 use crate::keys::{KeyEvent, Press};
 use crate::{App, Screen, MENU_TIMEOUT_MS};
 use ferrite_core::keys::Key;
+use ferrite_core::part;
 use ferrite_ui::assets::*;
 use ferrite_ui::gfx::*;
 use ferrite_ui::panel::Panel;
 use ferrite_ui::text::Buf;
-use hub_icons::{HUB_COLORS, HUB_MASKS, GLYPH_SIZE};
+use hub_icons::{COLORS_BYTES, GLYPH_SIZE, MASK_BYTES};
+#[cfg(not(target_os = "none"))]
+use hub_icons::{HUB_COLORS, HUB_MASKS};
 
 /// 一格打开什么。
 #[derive(Clone, Copy)]
@@ -127,13 +130,33 @@ impl Hub {
     }
 
     /// 28×28 Phosphor duotone 彩色徽章：底色用圆角块绘制，24×24 白色字形用 2bit 覆盖度混合。
-    /// 五种主题（深色/日间/彩色/赛博朋克/夜间红）自动同色调；遮罩只有 12×144 B，不再占 36 KB 常量。
+    /// 图标数据放外置 SPI Flash 部件 `part::HUBICON`（12 色 RGB565 + 12×144 B 遮罩），不占 MCU 闪存。
     #[inline(never)]
     fn icon(lcd: &mut impl Panel, idx: usize, ox: i32, oy: i32) {
-        let badge = ferrite_ui::theme::map(HUB_COLORS[idx % 12]);
+        let idx = idx % 12;
+        #[cfg(not(target_os = "none"))]
+        if !part::has_reader() {
+            Self::draw_badge(lcd, HUB_COLORS[idx], &HUB_MASKS[idx], ox, oy);
+            return;
+        }
+        let mut color = [0u8; 2];
+        let mut mask = [0u8; 144];
+        let good = part::ok(&part::HUBICON)
+            && part::read_body(&part::HUBICON, (idx as u32) * 2, &mut color)
+            && part::read_body(&part::HUBICON, COLORS_BYTES + (idx as u32) * MASK_BYTES, &mut mask);
+        if good {
+            Self::draw_badge(lcd, u16::from_le_bytes(color), &mask, ox, oy);
+        } else {
+            // 外置部件缺失（例如只刷了 btf 没装配套部件）时画占位圆角块，菜单仍可用。
+            lcd.fill_r(ox, oy, BADGE_SIZE, BADGE_SIZE, 7, LINE);
+        }
+    }
+
+    #[inline(never)]
+    fn draw_badge(lcd: &mut impl Panel, color: u16, mask: &[u8; 144], ox: i32, oy: i32) {
+        let badge = ferrite_ui::theme::map(color);
         let white = ferrite_ui::theme::map(0xFFFF);
-        lcd.fill_r(ox, oy, BADGE_SIZE, BADGE_SIZE, 7, HUB_COLORS[idx % 12]);
-        let mask = &HUB_MASKS[idx % 12];
+        lcd.fill_r(ox, oy, BADGE_SIZE, BADGE_SIZE, 7, color);
         let off = (BADGE_SIZE - GLYPH_SIZE as i32) / 2;
         for row in 0..GLYPH_SIZE {
             let mut line = [white; GLYPH_SIZE];
@@ -150,6 +173,12 @@ impl Hub {
             lcd.push_buf(&line);
         }
     }
+}
+
+/// 主机侧（模拟器/打包器）：生成外置 SPI 部件 `hub-icons.bin` 的 body。
+#[cfg(not(target_os = "none"))]
+pub fn icons_body() -> alloc::vec::Vec<u8> {
+    hub_icons::body()
 }
 
 impl View for Hub {
@@ -244,6 +273,15 @@ mod tests {
     use super::*;
 
     /// 12 宫格：3 列 × 4 行都落在 240×320 的内容区里，行标签与副标题放得下。
+    #[cfg(not(target_os = "none"))]
+    #[test]
+    fn icon_part_layout_matches_builtin() {
+        let b = icons_body();
+        assert_eq!(b.len(), COLORS_BYTES as usize + 12 * MASK_BYTES as usize);
+        assert_eq!(u16::from_le_bytes([b[0], b[1]]), HUB_COLORS[0]);
+        assert_eq!(&b[COLORS_BYTES as usize..COLORS_BYTES as usize + MASK_BYTES as usize], &HUB_MASKS[0][..]);
+    }
+
     #[test]
     fn tiles_fit_the_screen() {
         assert_eq!(TILES.len(), 12);
