@@ -21,7 +21,7 @@ use ferrite_ui::assets::*;
 use ferrite_ui::gfx::*;
 use ferrite_ui::panel::Panel;
 use ferrite_ui::text::Buf;
-use hub_icons::{HUB_COLORS, HUB_MASKS, GLYPH_SIZE, ICON_SIZE};
+use hub_icons::{HUB_COLORS, HUB_MASKS, GLYPH_SIZE};
 
 /// 一格打开什么。
 #[derive(Clone, Copy)]
@@ -80,11 +80,13 @@ pub(crate) const SKILLS: [Skill; 12] = [
 const X0: i32 = 5;
 const Y0: i32 = 22;
 const TILE_W: i32 = 74;
-const TILE_H: i32 = 66;
+const TILE_H: i32 = 64;
 const GAP_X: i32 = 4;
 const GAP_Y: i32 = 4;
 const COLS: i32 = 3;
 const CELLS: u8 = 12;
+/// 每格图标徽章边长；24×24 字形居中，留 2 px 圆角边。
+const BADGE_SIZE: i32 = 28;
 
 /// 一级菜单：一页 12 格（`page` 留作键位状态，恒为 0）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -124,14 +126,15 @@ impl Hub {
         (X0 + col * (TILE_W + GAP_X), Y0 + row * (TILE_H + GAP_Y))
     }
 
-    /// 32×32 Phosphor duotone 彩色徽章：底色用圆角块绘制，24×24 白色字形用 2bit 覆盖度混合。
+    /// 28×28 Phosphor duotone 彩色徽章：底色用圆角块绘制，24×24 白色字形用 2bit 覆盖度混合。
     /// 五种主题（深色/日间/彩色/赛博朋克/夜间红）自动同色调；遮罩只有 12×144 B，不再占 36 KB 常量。
     #[inline(never)]
     fn icon(lcd: &mut impl Panel, idx: usize, ox: i32, oy: i32) {
         let badge = ferrite_ui::theme::map(HUB_COLORS[idx % 12]);
         let white = ferrite_ui::theme::map(0xFFFF);
-        lcd.fill_r(ox, oy, ICON_SIZE, ICON_SIZE, 8, HUB_COLORS[idx % 12]);
+        lcd.fill_r(ox, oy, BADGE_SIZE, BADGE_SIZE, 7, HUB_COLORS[idx % 12]);
         let mask = &HUB_MASKS[idx % 12];
+        let off = (BADGE_SIZE - GLYPH_SIZE as i32) / 2;
         for row in 0..GLYPH_SIZE {
             let mut line = [white; GLYPH_SIZE];
             for (col, px) in line.iter_mut().enumerate() {
@@ -142,8 +145,8 @@ impl Hub {
                     _ => blend(badge, white, q * 0x55),
                 };
             }
-            let y = oy + 4 + row as i32;
-            lcd.window(ox + 4, y, ox + 4 + GLYPH_SIZE as i32 - 1, y);
+            let y = oy + off + row as i32;
+            lcd.window(ox + off, y, ox + off + GLYPH_SIZE as i32 - 1, y);
             lcd.push_buf(&line);
         }
     }
@@ -220,13 +223,14 @@ impl View for Hub {
             let (bg, border, hi) = if on { (LINE, BLUE, BLUE) } else { (BG, LINE, TEXT) };
             lcd.frame_r(x, y, TILE_W, TILE_H, 4, border);
             lcd.fill_r(x + 3, y + 3, TILE_W - 6, TILE_H - 6, 2, bg);
-            Self::icon(lcd, i as usize, x + (TILE_W - ICON_SIZE) / 2, y + 3);
+            Self::icon(lcd, i as usize, x + (TILE_W - BADGE_SIZE) / 2, y + 3);
             // 键帽角标：1-9 / * / 0 / #
             lcd.text4(x + TILE_W - 12, y + 12, KEYS[i as usize].as_bytes(), &UI_12B, if on { BLUE } else { SUB }, bg);
             let lw = text4_width(label.as_bytes(), &UI_15B);
             let sw = text4_width(sub.as_bytes(), &UI_12);
-            lcd.text4(x + (TILE_W - lw) / 2, y + 48, label.as_bytes(), &UI_15B, hi, bg);
-            lcd.text4(x + (TILE_W - sw) / 2, y + 61, sub.as_bytes(), &UI_12, SUB, bg);
+            // 只画文字行框内，避免行框底色盖住图标底边和卡片下边框（实机/预览底部缺一块）。
+            lcd.text4_rows(x + (TILE_W - lw) / 2, y + 48, label.as_bytes(), &UI_15B, hi, bg, y + 32, y + 50);
+            lcd.text4_rows(x + (TILE_W - sw) / 2, y + 61, sub.as_bytes(), &UI_12, SUB, bg, y + 48, y + 62);
         }
     }
 
@@ -256,7 +260,7 @@ mod tests {
         assert_eq!(KEYS[11], "#");
         let (x, y) = Hub::corner(11);
         assert!(X0 >= 4 && x + TILE_W <= 240 - 4, "columns fit the screen");
-        assert!(Y0 >= 20 && y + TILE_H <= 299, "rows fit the content area");
+        assert!(Y0 >= 20 && y + TILE_H <= 294, "rows fit above the hint bar with breathing room");
         for (label, sub, _) in TILES.iter() {
             assert!(text4_width(label.as_bytes(), &UI_15B) <= TILE_W - 8, "{label}");
             assert!(text4_width(sub.as_bytes(), &UI_12) <= TILE_W - 8, "{sub}");
