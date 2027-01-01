@@ -437,7 +437,7 @@ fn side_ptt_reaches_the_ft8_action() {
 /// DSP until `13.14 s`, and a second press turns CQ off.
 #[test]
 fn ptt1_tx_poc_window_title_row_and_recovery() {
-    use ferrite_core::ft8tx::{set_chunk, unpack_tone, FT8_AUDIO_HZ, FT8_PACKED_BYTES, FT8_TONES};
+    use ferrite_core::ft8tx::{set_chunk, unpack_tone, FT8_AUDIO_HZ, FT8_TONES, PACKED_BYTES};
     use ferrite_core::keys::PTT_A;
 
     let mut app = crate::App::new(crate::tests::set(), crate::tests::alert());
@@ -519,7 +519,7 @@ fn ptt1_tx_poc_window_title_row_and_recovery() {
     while let Some(c) = app.pop_cmd() {
         cmds.push(c);
     }
-    let mut packed = [0u8; FT8_PACKED_BYTES];
+    let mut packed = [0u8; PACKED_BYTES];
     let mut tone_chunks = 0;
     for c in &cmds {
         if let RadioCmd::Ft8Tones { chunk, packed: p } = c {

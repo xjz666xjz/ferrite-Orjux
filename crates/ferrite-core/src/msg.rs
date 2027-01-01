@@ -256,11 +256,12 @@ pub enum RadioCmd {
     /// FT8 receive. `freq` is 10 Hz units; `0` leaves. `lsb` asks the decoder to flip tones (`7 - t`) for lower
     /// sideband.
     Ft8Rx { freq: Freq10, lsb: bool },
-    /// Five packed bytes (`chunk` 0..6) of the 79 three-bit FT8 tones (`30` bytes total) for the next [`RadioCmd::Ft8Tx`].
+    /// Five packed bytes of the next [`RadioCmd::Ft8Tx`] tone frame: 6 chunks for FT8's 79 tones, 8 for FT4's 105.
     Ft8Tones { chunk: u8, packed: [u8; 5] },
-    /// FT8 pure-carrier Vernier 8-FSK transmit on the current FT8 dial: `elapsed_ms` (`< 5000`) is how far into
-    /// the 15 s UTC slot this request was made; `audio_hz == 0` cancels/stops immediately. `power` is TX-9's
-    /// level (0 Low, 1 Mid, 2 High) and is ignored when cancelling.
+    /// Start an FT8/FT4 pure-carrier Vernier FSK transmission on the current FT8 dial: `elapsed_ms` is how far into
+    /// the mode's UTC slot this request was made (FT8 < 5000, FT4 < 2500); `audio_hz == 0` cancels/stops
+    /// immediately. `power` 0..2 is TX-9's PA level (0 Low, 1 Mid, 2 High) and is ignored when cancelling; bit 7
+    /// selects FT4's 7.5 s timing and tone grid.
     Ft8Tx { elapsed_ms: u16, audio_hz: u16, power: u8 },
 }
 
@@ -398,7 +399,7 @@ pub enum Ft8Mode {
     /// FT8, 15 s slots (`esftx`'s Wide FT8 receiver).
     #[default]
     Wide = 0,
-    /// FT4, 7.5 s slots (receive-only prototype; `esftx`'s FT4 receiver).
+    /// FT4, 7.5 s slots (`esftx`'s FT4 receiver and transmitter).
     Ft4 = 1,
 }
 
@@ -414,6 +415,26 @@ impl Ft8Mode {
 
     pub const fn name(self) -> &'static str {
         if self.is_ft4() { "FT4" } else { "FT8" }
+    }
+
+    /// Transmit symbols: FT8 79, FT4 105.
+    pub const fn tx_tones(self) -> usize {
+        if self.is_ft4() { 105 } else { 79 }
+    }
+
+    /// One transmit symbol period in microseconds: FT8 160 ms, FT4 48 ms.
+    pub const fn tx_sym_us(self) -> u64 {
+        if self.is_ft4() { 48_000 } else { 160_000 }
+    }
+
+    /// Nominal end of the frame from the slot boundary, milliseconds (FT8 13.14 s, FT4 5.54 s).
+    pub const fn tx_end_ms(self) -> u16 {
+        if self.is_ft4() { 5_540 } else { 13_140 }
+    }
+
+    /// Latest elapsed slot time at which a truncated transmission may start (FT8 5 s, FT4 2.5 s).
+    pub const fn tx_max_start_ms(self) -> u16 {
+        if self.is_ft4() { 2_500 } else { 5_000 }
     }
 
     /// UTC slot index and milliseconds into that slot. Both FT8's 15 s and FT4's 7.5 s boundaries divide a

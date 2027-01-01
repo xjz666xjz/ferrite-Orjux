@@ -226,13 +226,35 @@ pub fn encode_message(text: &str) -> Option<[u8; 10]> {
     Payload::pack(text).ok().map(|p| p.to_bytes())
 }
 
-/// The 79 tones `pack_tones` expects, including both ramp symbols.
+/// The 79 FT8 tones, including both ramp symbols.
 pub fn encode_tones(payload: &[u8; 10], tones: &mut [u8; 79]) {
     let Some(payload) = Payload::from_bytes(*payload) else {
         tones.fill(0);
         return;
     };
     *tones = payload.ft8_tones();
+}
+
+/// The 105 FT4 tones, including both ramp symbols.
+pub fn encode_tones_ft4(payload: &[u8; 10], tones: &mut [u8; 105]) {
+    let Some(payload) = Payload::from_bytes(*payload) else {
+        tones.fill(0);
+        return;
+    };
+    *tones = payload.ft4_tones();
+}
+
+/// Encode the selected mode's tones into the 105-byte TX buffer (FT8 fills the first 79 bytes, FT4 all 105).
+pub fn encode_tones_mode(mode: Ft8Mode, payload: &[u8; 10], tones: &mut [u8; 105]) {
+    let Some(payload) = Payload::from_bytes(*payload) else {
+        tones.fill(0);
+        return;
+    };
+    if mode.is_ft4() {
+        *tones = payload.ft4_tones();
+    } else {
+        tones[..79].copy_from_slice(&payload.ft8_tones());
+    }
 }
 
 /// Line buffer for [`encode_std`]: FT8's longest standard sentence is 34 characters.

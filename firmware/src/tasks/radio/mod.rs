@@ -629,7 +629,7 @@ struct Tx {
     dtmf_id_len: u8,
     dtmf_id: [u8; 16],
     /// Packed 79 three-bit tones and Vernier LRU cache for FT8 pure-carrier transmit.
-    ft8_tones: [u8; ferrite_core::ft8tx::FT8_PACKED_BYTES],
+    ft8_tones: [u8; ferrite_core::ft8tx::PACKED_BYTES],
     vernier: bk4829::VernierCache,
     /// TERM-33: the test signal armed for the next PTT key-up (a bench build's, TERM-38); while one plays, or an
     /// APRS burst (every build), the chip whose registers the `flat` or `data` set-up changed (and what they were),
@@ -1056,7 +1056,7 @@ pub async fn task() {
             dtmf_id_mode: 0,
             dtmf_id_len: 0,
             dtmf_id: [0; 16],
-            ft8_tones: [0; ferrite_core::ft8tx::FT8_PACKED_BYTES],
+            ft8_tones: [0; ferrite_core::ft8tx::PACKED_BYTES],
             vernier: bk4829::VernierCache::new(),
             #[cfg(feature = "bench")]
             test: None,

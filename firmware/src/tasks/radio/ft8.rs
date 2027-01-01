@@ -6,6 +6,7 @@
 //! then restoring `REG_3B` and returning to the dial receive path.
 
 use super::*;
+use ferrite_core::msg::Ft8Mode;
 
 /// FT8's own index in [`Radio::tuned`] (after ACARS).
 pub(super) const FT8_TUNED: u8 = 8;
@@ -44,13 +45,14 @@ pub(super) enum Ft8TxRun {
         chip: u8,
         expect: bk4829::VernierTune,
     },
-    /// Carrier on air: `next_sym` (`1..=79`) fires at `due_us`; `79` unkeys at `slot + 13.140 s`.
+    /// Carrier on air: `next_sym` fires at `due_us`; the end of the tone table unkeys (FT8 13.14 s, FT4 5.54 s).
     Sending {
         slot_t0_us: u64,
         base_mhz: u64,
         due_us: u64,
         chip: u8,
         next_sym: u8,
+        mode: Ft8Mode,
     },
 }
 
@@ -335,12 +337,14 @@ impl Radio {
         if self.ft8_tx.is_some() {
             return;
         }
+        let mode_bit = power & 0x80;
+        let mode = if mode_bit != 0 { Ft8Mode::Ft4 } else { Ft8Mode::Wide };
         let cmd_us = Instant::now().as_micros();
         let Some(on) = self.ft8 else { return };
         if on.freq < mhz(18) {
             return self.refuse(0, Refusal::ReceiveOnlyHere);
         }
-        if elapsed_ms >= ferrite_core::ft8tx::FT8_MAX_START_MS {
+        if elapsed_ms >= mode.tx_max_start_ms() {
             return;
         }
         self.tx.end_heard.key_up();
@@ -357,7 +361,8 @@ impl Radio {
         if plan_f != tx_f {
             return self.refuse(0, Refusal::Locked);
         }
-        let power = power.min(2);
+        let power = (power & 0x7f).min(2);
+        let tx_power = power | mode_bit;
         let req = self.ft8_tx_req(tx_f, on.freq, region, extend, power);
         if let Err(r) = self.tx.seq.check(&req, &self.path, now_ms() as u32) {
             return self.refuse(0, r);
@@ -372,13 +377,13 @@ impl Radio {
             return self.refuse(0, Refusal::Locked);
         }
         let slot_t0_us = cmd_us.saturating_sub(u64::from(elapsed_ms) * 1_000);
-        let start_us = slot_t0_us + ferrite_core::ft8tx::FT8_NOM_START_US;
+        let start_us = slot_t0_us + ferrite_core::ft8tx::NOM_START_US;
         if Instant::now().as_micros() < start_us {
-            self.ft8_tx = Some(Ft8TxRun::Armed { slot_t0_us, due_us: start_us, tx_f, audio_hz, pa, power, region, extend });
+            self.ft8_tx = Some(Ft8TxRun::Armed { slot_t0_us, due_us: start_us, tx_f, audio_hz, pa, power: tx_power, region, extend });
             self.ft8_report();
             log(b"ft8 tx armed ms ", elapsed_ms as u32);
         } else {
-            self.ft8_tx_begin(slot_t0_us, tx_f, audio_hz, pa, power, region, extend).await;
+            self.ft8_tx_begin(slot_t0_us, tx_f, audio_hz, pa, tx_power, region, extend).await;
         }
     }
 
@@ -404,6 +409,8 @@ impl Radio {
     }
 
     async fn ft8_tx_begin(&mut self, slot_t0_us: u64, tx_f: Freq10, audio_hz: u16, pa: u8, power: u8, region: Region, extend: bool) {
+        let mode = if power & 0x80 != 0 { Ft8Mode::Ft4 } else { Ft8Mode::Wide };
+        let power = power & 0x7f;
         let Some(on) = self.ft8 else {
             self.ft8_tx = None;
             return;
@@ -425,7 +432,7 @@ impl Radio {
         }
 
         let now_us = Instant::now().as_micros();
-        let Some((k0, next_edge_us)) = ferrite_core::ft8tx::start_symbol(now_us.saturating_sub(slot_t0_us)) else {
+        let Some((k0, next_edge_us)) = ferrite_core::ft8tx::start_symbol(mode, now_us.saturating_sub(slot_t0_us)) else {
             self.ft8_tx = None;
             self.ft8_restore_after_tx().await;
             return;
@@ -437,7 +444,7 @@ impl Radio {
         let base_3b = self.tx.reg3b[n as usize];
         self.tx.vernier.clear();
         let tone0 = ferrite_core::ft8tx::unpack_tone(&self.tx.ft8_tones, k0 as usize);
-        let first_tune = self.tx.vernier.get(base_mhz + u64::from(tone0) * ferrite_core::ft8tx::FT8_STEP_MHZ, base_3b);
+        let first_tune = self.tx.vernier.get(base_mhz + ferrite_core::ft8tx::tone_mhz(mode, tone0), base_3b);
 
         crate::chan::RF_STATE.fetch_or(crate::chan::RF_BUSY_KEYED, core::sync::atomic::Ordering::Relaxed);
         crate::tasks::gps::pb10_low_now();
@@ -491,6 +498,7 @@ impl Radio {
             due_us: slot_t0_us + next_edge_us,
             chip: n,
             next_sym: k0 + 1,
+            mode,
         });
         self.ft8_report();
     }
@@ -507,15 +515,17 @@ impl Radio {
                 }
                 true
             }
-            Some(Ft8TxRun::Sending { slot_t0_us, base_mhz, mut due_us, chip, mut next_sym }) => {
+            Some(Ft8TxRun::Sending { slot_t0_us, base_mhz, mut due_us, chip, mut next_sym, mode }) => {
                 self.tx_tick(now_ms() as u32).await;
                 if self.path.keyed().is_none() || self.ft8_tx.is_none() {
                     self.ft8_restore_after_tx().await;
                     return true;
                 }
                 let base_3b = self.tx.reg3b[chip as usize];
+                let tones = mode.tx_tones();
+                let sym_us = mode.tx_sym_us();
                 while Instant::now().as_micros() >= due_us {
-                    if next_sym as usize >= ferrite_core::ft8tx::FT8_TONES {
+                    if next_sym as usize >= tones {
                         log(b"ft8 tx done", 0);
                         self.ft8_tx_done = self.ft8_tx_done.wrapping_add(1);
                         self.ft8_tx_stop().await;
@@ -523,16 +533,16 @@ impl Radio {
                     }
                     if self.has(chip) {
                         let tone = ferrite_core::ft8tx::unpack_tone(&self.tx.ft8_tones, next_sym as usize);
-                        let mhz = base_mhz + u64::from(tone) * ferrite_core::ft8tx::FT8_STEP_MHZ;
+                        let mhz = base_mhz + ferrite_core::ft8tx::tone_mhz(mode, tone);
                         let tune = self.tx.vernier.get(mhz, base_3b);
                         let mut bk = self.chip(chip);
                         bk.set_vernier(tune);
                         bk.tx_relock();
                     }
                     next_sym += 1;
-                    due_us = slot_t0_us + ferrite_core::ft8tx::FT8_NOM_START_US + u64::from(next_sym) * ferrite_core::ft8tx::FT8_SYM_US;
+                    due_us = slot_t0_us + ferrite_core::ft8tx::NOM_START_US + u64::from(next_sym) * sym_us;
                 }
-                self.ft8_tx = Some(Ft8TxRun::Sending { slot_t0_us, base_mhz, due_us, chip, next_sym });
+                self.ft8_tx = Some(Ft8TxRun::Sending { slot_t0_us, base_mhz, due_us, chip, next_sym, mode });
                 self.ft8_report();
                 true
             }

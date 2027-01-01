@@ -531,8 +531,6 @@ fn draw_head(
         let mut st = Buf::<32>::new();
         if h.state == "发射中" {
             let _ = uwrite!(st, "TX {} Hz", app.set.ft8_tx_hz);
-        } else if s.mode.is_ft4() {
-            st.set("仅接收".as_bytes());
         } else if !clock && !app.set.ft8_hold_tx {
             st.set("等授时".as_bytes());
         } else {
@@ -573,12 +571,12 @@ fn draw_rows(
         };
         let x = (240 - text4_width(t, &UI_12)) / 2;
         lcd.text4(x, LIST_Y + 84, t, &UI_12, SUB, BG);
-        let t2: &[u8] = if s.mode.is_ft4() {
-            "FT4 仅接收 · 长按 0 切回 FT8".as_bytes()
-        } else if clock {
-            "PTT 发 CQ · 长按 OK 设置".as_bytes()
-        } else {
+        let t2: &[u8] = if !clock {
             "长按 OK 可先设呼号与格网".as_bytes()
+        } else if s.mode.is_ft4() {
+            "发CQ·长按0切FT8".as_bytes()
+        } else {
+            "PTT 发 CQ · 长按 OK 设置".as_bytes()
         };
         let x2 = (240 - text4_width(t2, &UI_12)) / 2;
         lcd.text4(x2, LIST_Y + 106, t2, &UI_12, DIM, BG);
@@ -826,8 +824,6 @@ impl View for Ft8 {
     fn hints(self, _: &App) -> Hints {
         if self.opt != 0 {
             Hints::new(&[("OK", "修改"), ("#", "复位"), ("BACK", "关闭")])
-        } else if self.mode.is_ft4() {
-            Hints::new(&[(ARROWS_LR, "波段"), ("0长按", "FT8"), ("长按OK", "设置")])
         } else {
             Hints::new(&[(ARROWS_LR, "波段"), ("OK", "回复"), ("PTT", "呼叫")])
         }

@@ -109,7 +109,7 @@ pub(crate) enum Act {
     Ft8UseGps,
     /// FT8 records, reached from the FT8 features list.
     Ft8Records,
-    /// FT8/FT4: switch the receive mode between FT8 and receive-only FT4.
+    /// FT8/FT4: switch the mode between FT8 and FT4.
     Ft8Mode,
     /// DEC-20: C's page decoding on or off, from its card: the way out of Pager mode without the menus.
     PagerDecode,
@@ -217,7 +217,7 @@ const FT8: [Opt; 6] = [
     ("设置呼号", Act::Open(Dest::Text(super::text::TextFor::Callsign)), txt!("FT8 与 APRS 共用的呼号")),
     ("手动输入格网", Act::Open(Dest::Text(super::text::TextFor::GridFt8)), txt!("4 位或 6 位梅登黑德格网")),
     ("通联记录", Act::Ft8Records, txt!("已保存的 FT8 通联")),
-    ("模式", Act::Ft8Mode, txt!("FT8 / FT4 接收监听切换；FT4 仅接收")),
+    ("模式", Act::Ft8Mode, txt!("FT8 / FT4 模式切换")),
 ];
 const CONTACTS: [Opt; 3] = [
     ("改名称", Act::Sel(Sel::Name, false), txt!("Up to 12 characters")),
