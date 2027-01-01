@@ -139,6 +139,11 @@ impl Radio {
         self.run(&s).await;
         // Set before the patch download so its progress is reported as FT8, not HF.
         self.ft8 = Some(Ft8On { freq, lsb, si: true });
+        if !self.si.patched() {
+            // HF-19: the load starts at 0% through the power-up and the crystal wait, not when the first records go
+            self.live.mode = ModeLive::Ft8 { freq, rssi: -127, si4732: true, loading: 0, tx: false, tx_done: self.ft8_tx_done };
+            LIVE.sender().send(self.live);
+        }
         let mode = if lsb { MODE_LSB } else { MODE_USB };
         let ok = self.si_ssb(freq, mode).await;
         if ok.is_ok() {

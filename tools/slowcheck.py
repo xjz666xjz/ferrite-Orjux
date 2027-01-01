@@ -53,6 +53,11 @@ SLOW_CALLS = {
     # thunk edge now reaches two more UI canvas helpers, never called from interrupt context.
     "<dyn ferrite_ui::canvas::Record>::fill": "false edge through compiler_builtins::__aeabi_ldivmod / OUTLINED thunks, UI canvas fill, never called from interrupt context",
     "ferrite_ui::theme::map": "false edge through compiler_builtins::__aeabi_ldivmod / OUTLINED thunks, UI theme table, never called from interrupt context",
+    # Orjux 0.9.19-beta16: the HF-19 / ferrite#548 patch-load yield shift moved the Radio poll's timing division
+    # (compiler_builtins __aeabi_uldivmod / __udivmoddi4 OUTLINED thunks) onto two more UI helpers, never called
+    # from interrupt context.
+    "<ferrite_app::App>::aprs_freq": "false edge through compiler_builtins::__aeabi_uldivmod / OUTLINED thunks (Radio poll timing division), UI APRS frequency helper, never called from interrupt context",
+    "ferrite_ui::zhlive::map": "false edge through compiler_builtins::__udivmoddi4 / OUTLINED thunks (Radio poll timing division), UI live-text map, never called from interrupt context",
 }
 # Slow tables that interrupt context reads on purpose: none of them per sample or per tick. Each entry is (regex,
 # (min, max) size or None, reason). The regex is matched against the reading function and the functions inlined at
@@ -79,6 +84,10 @@ SLOW_TABLES = [
     (r"ferrite_core::decoders::set_(dsc|afsk)\b", None, "a decoder's start-up tables: once when a decoder is switched on"),
     (r"Radio>::run::\{closure#0\}", (0, 256),
      "the Radio task's command and route tables: once per command or mode change, not per tick"),
+    # Orjux 0.9.19-beta16: after the HF-19 yield shift, LTO put Table::get's 20-byte match dispatch in slow flash
+    # and the compiler_builtins OUTLINED thunks made it look reachable from interrupt context; fonts are read by
+    # the UI thread task only, never from an interrupt or the DSP/Radio tasks.
+    (r"ferrite_ui::font4::Table<.*>::get", (0, 32), "font table match dispatch: UI thread only, false reachability via OUTLINED thunks"),
 ]
 # Constant tables that hold numbers only: never scanned for function pointers, since two neighbouring samples can
 # happen to look like one (Oct 24, 2026: two of udsp's sine values read as uaprs::build::message's address, a false
