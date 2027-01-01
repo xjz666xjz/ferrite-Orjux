@@ -246,8 +246,9 @@ SECTIONS
  * took tx to 214.2 KB, 1.2 KB over 213; the zero-wait room is 244 KB, so 216 keeps a real tripwire. */
 /* Dec 10, 2026 (beta8): raised to 222 KB. The pinyin entry in the message editor, the 64-108 MHz station
  * scan and the earlier beta8 features took tx to 224,064 B, 832 over 218 KB; the zero-wait room is 244 KB,
- * so 222 still trips before it runs out. */
-__fast_budget = 228K;
+ * so 222 still trips before it runs out. Jan 2, 2027 (FT4 prototype): full esftx 0.1.2 puts .fast_ui at
+ * 235,940 B; 232 KB still leaves 1,628 B before this assertion and 13,916 B before the 244 KB zero-wait wall. */
+__fast_budget = 232K;
 ASSERT(__efast_ui - ORIGIN(FLASH) <= __fast_budget, "fast flash over its budget (__fast_budget in memory.x): move code to the slow part or raise the budget");
 
 /* The fast part (code and the other constants) must end inside the zero-wait region (0x08000000 + 256 KB). */

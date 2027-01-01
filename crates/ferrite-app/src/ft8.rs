@@ -10,7 +10,7 @@ use ferrite_core::ft8qso::{
     band_id, next_tx_slot, parse_grid4, StrBuf, CALL_CAP, MSG_CAP, TX_DELTA_MAX_HZ, TX_DELTA_MIN_HZ,
 };
 use ferrite_core::ft8tx::{pack_tones, FT8_END_MS, FT8_MAX_START_MS, FT8_TONES};
-use ferrite_core::msg::{Ft8DspCfg, LiveAll, ModeLive, RadioCmd};
+use ferrite_core::msg::{Ft8DspCfg, Ft8Mode, LiveAll, ModeLive, RadioCmd};
 use ferrite_core::qso::{self, Engine, Reply};
 use ferrite_core::txplan;
 use ferrite_core::ft8rx::{decode_message, encode_std};
@@ -59,6 +59,28 @@ pub const BANDS: [(Freq10, &str); 19] = [
     (43_051_000, "UV 70cm"),
     (43_217_400, "UV 70cm"),
 ];
+/// Standard FT4 dial frequencies in the same band order as [`BANDS`] (WSJT-X conventions; 20 m is 14.080 MHz).
+pub const FT4_BANDS: [(Freq10, &str); 19] = [
+    (183_600, "160m"),
+    (357_500, "80m"),
+    (357_500, "80m"),
+    (535_700, "60m"),
+    (704_750, "40m"),
+    (704_750, "40m"),
+    (1_014_000, "30m"),
+    (1_408_000, "20m"),
+    (1_810_400, "17m"),
+    (2_114_000, "15m"),
+    (2_491_900, "12m"),
+    (2_818_000, "10m"),
+    (5_031_800, "6m"),
+    (5_031_800, "6m"),
+    (14_417_000, "UV 2m"),
+    (14_417_000, "UV 2m"),
+    (22_217_400, "1.25m"),
+    (43_217_000, "UV 70cm"),
+    (43_217_000, "UV 70cm"),
+];
 /// 20 m, 14.074 MHz. Index 7: 160 m through the JA 40 m dial sit in front of it.
 pub const BAND_DEFAULT: u8 = 7;
 /// BK4829 Zero-IF starts here (10 Hz units). Below it the SI4732 sideband is already upright.
@@ -72,9 +94,18 @@ const FLAG_ODD: u8 = 1 << 0;
 const FLAG_TO_ME: u8 = 1 << 1;
 const FLAG_CALL_WORKED: u8 = 1 << 2;
 
-/// Band `i` of [`BANDS`], wrapping.
+/// Band `i` of the FT8 table [`BANDS`], wrapping.
 pub fn band(i: u8) -> (Freq10, &'static str) {
     BANDS[i as usize % BANDS.len()]
+}
+
+/// Band `i` of the dial table for `mode` (FT8 or FT4), wrapping.
+pub fn band_for(mode: Ft8Mode, i: u8) -> (Freq10, &'static str) {
+    if mode.is_ft4() {
+        FT4_BANDS[i as usize % FT4_BANDS.len()]
+    } else {
+        BANDS[i as usize % BANDS.len()]
+    }
 }
 
 /// Centers `*` steps through.
@@ -311,23 +342,25 @@ impl Ft8Live {
         s.n > 0 && s.msg[s.n as usize - 1].kind == KIND_TITLE
     }
 
-    /// `hh:mm:ssE`, the band, and `RX` or `TX`. The last row is already a title: rewrite it. Otherwise add one.
-    fn put_title(&self, sec: u32, band: u8, tx: bool) {
+    /// `hh:mm:ssE`, the band, and `RX` or `TX` (FT4 adds its mode name). The last row is already a title:
+    /// rewrite it. Otherwise add one.
+    fn put_title(&self, sec: u32, slot: u32, band: u8, mode: Ft8Mode, tx: bool) {
         let mut text = [0u8; TEXT_CAP];
-        let len = format_title(sec, band, tx, &mut text);
-        let odd_flag = if ((sec / 15) & 1) != 0 { FLAG_ODD } else { 0 };
+        let len = format_title(sec, band, mode, tx, &mut text);
+        let odd_flag = if (slot & 1) != 0 { FLAG_ODD } else { 0 };
         let mut s = self.0.borrow_mut();
         if s.n > 0 && s.msg[s.n as usize - 1].kind == KIND_TITLE {
             let i = s.n as usize - 1;
             s.msg[i].text = text;
             s.msg[i].len = len;
+            s.msg[i].slot_id = slot as u16;
             s.msg[i].flags = odd_flag;
             s.ver = s.ver.wrapping_add(1);
             return;
         }
         append(
             &mut s,
-            Msg { snr: 0, dt: 0, len, hz: 0, slot_id: (sec / 15) as u16, kind: KIND_TITLE, flags: odd_flag, grid: [0; 4], text },
+            Msg { snr: 0, dt: 0, len, hz: 0, slot_id: slot as u16, kind: KIND_TITLE, flags: odd_flag, grid: [0; 4], text },
             0,
             false,
         );
@@ -365,14 +398,14 @@ impl Ft8Live {
         s.ver = s.ver.wrapping_add(1);
     }
 
-    /// A new 15 s slot: the same payload may be listed again. The lines already shown stay.
+    /// A new slot: the same payload may be listed again. The lines already shown stay.
     pub fn new_slot(&self) {
         self.0.borrow_mut().this_slot = 0;
     }
 
     /// Unpack `payload` and keep the line, unless this slot already has that payload.
-    pub fn push(&self, payload: &[u8; 10], freq_hz_tenths: u16, snr_db: i8, start_hop: i16, origin_ms: u16) {
-        self.push_with_meta(payload, freq_hz_tenths, snr_db, start_hop, origin_ms, 0, b"", None, 0, None);
+    pub fn push(&self, payload: &[u8; 10], freq_hz_tenths: u16, snr_db: i8, start_ms: i16, origin_ms: u16) {
+        self.push_with_meta(payload, freq_hz_tenths, snr_db, start_ms, origin_ms, 0, b"", None, 0, None);
     }
 
     /// A decode in a given slot, for the sample screens (and any caller that has the slot in hand): same path as
@@ -387,7 +420,7 @@ impl Ft8Live {
         payload: &[u8; 10],
         freq_hz_tenths: u16,
         snr_db: i8,
-        start_hop: i16,
+        start_ms: i16,
         origin_ms: u16,
         slot_id: u16,
         my_call: &[u8],
@@ -430,7 +463,7 @@ impl Ft8Live {
             payload_tag(payload),
             hz,
             snr_db,
-            dt_tenths(i32::from(start_hop), i32::from(origin_ms)),
+            dt_tenths(i32::from(start_ms), i32::from(origin_ms)),
             slot_id,
             flags,
             grid,
@@ -582,10 +615,11 @@ fn push_line(
     append(s, Msg { snr, dt, len, hz, slot_id, kind: KIND_HEARD, flags, grid, text }, tag, true);
 }
 
-/// WSJT-X DT in tenths of a second. `0` is 0.5 s after the UTC slot. `start_hop` is symbol 0 in 80 ms hops
-/// from the capture, and `origin_ms` is where that capture's hop 0 sits in the slot. Rounded to the nearest tenth.
-pub fn dt_tenths(start_hop: i32, origin_ms: i32) -> i8 {
-    let ms = origin_ms + start_hop.saturating_mul(80) - 500;
+/// WSJT-X DT in tenths of a second. `0` is 0.5 s after the UTC slot. `start_ms` is the candidate's frame start
+/// in ms from the capture's first sample, and `origin_ms` is where that first sample sits in the slot.
+/// Rounded to the nearest tenth.
+pub fn dt_tenths(start_ms: i32, origin_ms: i32) -> i8 {
+    let ms = origin_ms + start_ms - 500;
     let tenths = if ms >= 0 { (ms + 50) / 100 } else { -((50 - ms) / 100) };
     tenths.clamp(-99, 99) as i8
 }
@@ -622,8 +656,8 @@ fn append(s: &mut Inner, row: Msg, tag: u32, in_window: bool) {
     s.ver = s.ver.wrapping_add(1);
 }
 
-/// `hh:mm:ss 20m 收` (or `发`) at UTC `sec`.
-fn format_title(sec: u32, band_i: u8, tx: bool, text: &mut [u8; TEXT_CAP]) -> u8 {
+/// `hh:mm:ss 20m 收` (or `发`; FT4 appends ` FT4`) at UTC `sec`.
+fn format_title(sec: u32, band_i: u8, mode: Ft8Mode, tx: bool, text: &mut [u8; TEXT_CAP]) -> u8 {
     let tod = sec % 86_400;
     let mut n = 0;
     put2(text, &mut n, tod / 3_600);
@@ -635,9 +669,13 @@ fn format_title(sec: u32, band_i: u8, tx: bool, text: &mut [u8; TEXT_CAP]) -> u8
     put2(text, &mut n, tod % 60);
     text[n] = b' ';
     n += 1;
-    let name = band(band_i).1.as_bytes();
+    let name = band_for(mode, band_i).1.as_bytes();
     text[n..n + name.len()].copy_from_slice(name);
     n += name.len();
+    if mode.is_ft4() {
+        text[n..n + 4].copy_from_slice(b" FT4");
+        n += 4;
+    }
     text[n] = b' ';
     n += 1;
     let tag: &[u8] = if tx { "发".as_bytes() } else { "收".as_bytes() };
@@ -702,6 +740,10 @@ fn encode_reply(reply: Reply, my_call: &[u8], my_grid: Option<[u8; 4]>, peer: &[
 
 /// Validate that the configured local callsign is present and encodable as a structured FT8 callsign.
 pub(crate) fn check_tx_preconditions(app: &mut App, s: Ft8, data: &dyn Data) -> bool {
+    if s.mode.is_ft4() {
+        app.show_toast(b"FT4", "仅接收监听".as_bytes(), false);
+        return false;
+    }
     if !app.radio.tx_built {
         app.show_toast(b"FT8", "此版只能收".as_bytes(), false);
         return false;
@@ -714,7 +756,7 @@ pub(crate) fn check_tx_preconditions(app: &mut App, s: Ft8, data: &dyn Data) -> 
         app.show_toast(b"FT8", "先设呼号".as_bytes(), false);
         return false;
     }
-    let (freq, _) = band(s.band);
+    let (freq, _) = band_for(s.mode, s.band);
     if freq < mhz(18) {
         app.show_toast(b"FT8", "此段只能收".as_bytes(), false);
         return false;
@@ -764,18 +806,53 @@ fn write_view(app: &mut App, s: Ft8) {
     }
 }
 
+/// Switch the FT8 screen between FT8 (15 s) and receive-only FT4 (7.5 s). The list is cleared because its
+/// rows belong to the old mode's slot clock; a pending or active FT8 transmission must be stopped first.
+pub fn toggle_mode(app: &mut App, data: &dyn Data) {
+    let Some(mut s) = view(app) else { return };
+    if s.tx || data.ft8().is_some_and(|l| l.has_pending_or_target()) {
+        app.show_toast(b"FT8", "先停止发射".as_bytes(), false);
+        return;
+    }
+    let next = if s.mode.is_ft4() { Ft8Mode::Wide } else { Ft8Mode::Ft4 };
+    if let Some(live) = data.ft8() {
+        live.cancel_all();
+        live.clear();
+    }
+    s.mode = next;
+    s.tx = false;
+    s.seq = s.seq.wrapping_add(1);
+    s.slot = 0;
+    s.primed = false;
+    write_view(app, s);
+    if let Some(live) = data.ft8() {
+        live.new_slot();
+    }
+    retitle(app, data);
+    if app.radio.mode == Mode::Ft8 {
+        let (freq, _) = band_for(next, s.band);
+        app.out.push(RadioCmd::Ft8Rx { freq, lsb: s.lsb });
+        app.radio.lease_at = app.now;
+    }
+    if next.is_ft4() {
+        app.show_toast(b"FT4", "仅接收监听".as_bytes(), false);
+    } else {
+        app.show_toast(b"FT8", "守听".as_bytes(), false);
+    }
+}
+
 /// Write any finished exchange to the log, then repaint the worked-before strikethrough.
 #[inline(never)]
 fn drain_log(app: &App, data: &dyn Data, live: &Ft8Live, s: Ft8, now_sec: u32) {
     let rec = {
         let mut inner = live.0.borrow_mut();
         let Some(q) = inner.engine.take_log() else { return };
-        let (freq, _) = band(s.band);
+        let (freq, _) = band_for(s.mode, s.band);
         let grid = effective_grid4(app, data).unwrap_or([0; 4]);
         qso::log_record(&q, app.set.callsign.as_bytes(), grid, now_sec, freq, app.set.ft8_tx_hz)
     };
     data.request(Op::PutFt8Qso(rec));
-    let (freq, _) = band(s.band);
+    let (freq, _) = band_for(s.mode, s.band);
     live.refresh_worked(app.set.callsign.as_bytes(), effective_grid4(app, data), band_id(freq), data);
 }
 
@@ -783,6 +860,9 @@ fn drain_log(app: &App, data: &dyn Data, live: &Ft8Live, s: Ft8, now_sec: u32) {
 /// If it fits in the current slot (`< 5.0 s`), launches immediately; otherwise stores in `pending_tx`.
 pub(crate) fn arm(app: &mut App, data: &dyn Data) {
     let Some(s) = view(app) else { return };
+    if s.mode.is_ft4() {
+        return;
+    }
     let Some(live) = data.ft8() else { return };
     let (reply, odd, peer, rx_hz) = {
         let inner = live.0.borrow();
@@ -816,7 +896,7 @@ pub(crate) fn arm(app: &mut App, data: &dyn Data) {
 fn launch_pending_now(app: &mut App, data: &dyn Data, cur_slot: u32, elapsed_ms: u32) -> bool {
     let Some(s) = view(app) else { return false };
     let Some(live) = data.ft8() else { return false };
-    if s.tx || elapsed_ms >= u32::from(FT8_MAX_START_MS) {
+    if s.mode.is_ft4() || s.tx || elapsed_ms >= u32::from(FT8_MAX_START_MS) {
         return false;
     }
     if app.radio.keyed.is_some() || app.radio.data_keyed || app.radio.batt_cut || !app.radio.tx_built {
@@ -825,7 +905,7 @@ fn launch_pending_now(app: &mut App, data: &dyn Data, cur_slot: u32, elapsed_ms:
     if app.sat_now().is_none() || app.set.callsign.is_empty() {
         return false;
     }
-    let (freq, _) = band(s.band);
+    let (freq, _) = band_for(s.mode, s.band);
     if freq < mhz(18) {
         return false;
     }
@@ -876,6 +956,10 @@ fn launch_pending_now(app: &mut App, data: &dyn Data, cur_slot: u32, elapsed_ms:
 
 /// `PTT1` (`PTT_A`): call CQ on this slot's parity, or switch an active CQ off.
 pub(crate) fn on_ptt_a(s: Ft8, app: &mut App, data: &dyn Data) {
+    if s.mode.is_ft4() {
+        app.show_toast(b"FT4", "仅接收监听".as_bytes(), false);
+        return;
+    }
     let Some(live) = data.ft8() else { return };
     if live.0.borrow().engine.is_calling_cq() {
         {
@@ -904,6 +988,10 @@ pub(crate) fn on_ptt_a(s: Ft8, app: &mut App, data: &dyn Data) {
 
 /// Short `OK` on a highlighted `Item::Heard` row: start at TX2 (`peer me my grid`) with that station.
 pub(crate) fn on_click_row(s: Ft8, app: &mut App, data: &dyn Data) {
+    if s.mode.is_ft4() {
+        app.show_toast(b"FT4", "仅接收监听".as_bytes(), false);
+        return;
+    }
     let Some(live) = data.ft8() else { return };
     let Some(Item::Heard(h)) = live.at(s.cur.sel) else {
         return;
@@ -966,7 +1054,7 @@ fn run_slot_end_decide(app: &mut App, data: &dyn Data, s: Ft8, prev_slot: u32, c
     if app.sat_now().is_none() || app.set.callsign.is_empty() {
         return;
     }
-    let (freq, _) = band(s.band);
+    let (freq, _) = band_for(s.mode, s.band);
     if freq < mhz(18) || !app.radio.tx_built {
         return;
     }
@@ -1000,12 +1088,12 @@ fn run_slot_end_decide(app: &mut App, data: &dyn Data, s: Ft8, prev_slot: u32, c
     drain_log(app, data, live, s, now_sec);
 }
 
-/// A 15 s boundary crossed: commit finished TX, bump `seq`, run `ft8d` slot-end decision, and launch due TX.
+/// A slot boundary (FT8 15 s, FT4 7.5 s) crossed: commit finished TX, bump `seq`, run `ft8d` slot-end
+/// decision, and launch due TX. FT4 is receive-only, so its TX engine stays off.
 pub fn slot_tick(app: &mut App, live_all: &LiveAll, data: &dyn Data) {
     let Some(mut s) = view(app) else { return };
     let (sec, ms) = utc_clock(app, data);
-    let slot = sec / 15;
-    let into_ms = (sec % 15) * 1000 + u32::from(ms);
+    let (slot, into_ms) = s.mode.split(sec, ms);
 
     // 1) Process hardware 79-symbol TX completion before slot-boundary cleanup.
     handle_tx_done(app, live_all, data, s, sec);
@@ -1030,7 +1118,7 @@ pub fn slot_tick(app: &mut App, live_all: &LiveAll, data: &dyn Data) {
     }
 
     // 2) On a new UTC slot (after clock is set), run `ft8d` `on_slot_end` for the just-finished RX slot.
-    if app.sat_now().is_some() && !s.tx {
+    if s.mode == Ft8Mode::Wide && app.sat_now().is_some() && !s.tx {
         // Drop any stale pending TX whose target slot has already passed.
         if let Some(live) = data.ft8() {
             let mut inner = live.0.borrow_mut();
@@ -1058,10 +1146,11 @@ fn retitle_as(app: &mut App, data: &dyn Data, tx: bool) {
     }
     let Some(screen) = view(app) else { return };
     let Some(live) = data.ft8() else { return };
-    let (sec, _) = utc_clock(app, data);
+    let (sec, ms) = utc_clock(app, data);
+    let (slot, _) = screen.mode.split(sec, ms);
     let before = live.len();
     let overwrite = live.ends_with_title();
-    live.put_title(sec, screen.band, tx);
+    live.put_title(sec, slot, screen.band, screen.mode, tx);
     if !overwrite {
         follow(app, before, live.len());
     }
@@ -1125,10 +1214,10 @@ impl App {
         payload: &[u8; 10],
         freq_hz_tenths: u16,
         snr_db: i8,
-        start_hop: i16,
+        start_ms: i16,
         origin_ms: u16,
     ) {
-        heard(self, store.data(), payload, freq_hz_tenths, snr_db, start_hop, origin_ms)
+        heard(self, store.data(), payload, freq_hz_tenths, snr_db, start_ms, origin_ms)
     }
 }
 
@@ -1141,7 +1230,7 @@ fn dsp_cfg(app: &App, live: &LiveAll, data: &dyn Data) -> Option<Ft8DspCfg> {
     if s.tx {
         return None;
     }
-    let (freq, _) = band(s.band);
+    let (freq, _) = band_for(s.mode, s.band);
     Some(Ft8DspCfg { mode: s.mode, band: s.band, center_hz: center_hz(s.win), invert: invert(s.lsb, freq), seq: s.seq })
 }
 
@@ -1151,7 +1240,7 @@ fn heard(
     payload: &[u8; 10],
     freq_hz_tenths: u16,
     snr_db: i8,
-    start_hop: i16,
+    start_ms: i16,
     origin_ms: u16,
 ) {
     // The decoder keeps running on the boot clock. Nothing is listed until the status bar has a time.
@@ -1167,20 +1256,18 @@ fn heard(
         retitle(app, data);
     }
     let (sec, ms) = utc_clock(app, data);
-    // Attribute cross-boundary waterfall decodes (decoded in the first 2 s of the new slot) to the slot that captured them.
-    let into_ms = (sec % 15) * 1000 + u32::from(ms);
-    let slot_num = if into_ms < 2_500 && u32::from(origin_ms) > into_ms {
-        (sec / 15).saturating_sub(1)
-    } else {
-        sec / 15
-    };
-    let (freq, _) = band(s.band);
+    // Attribute cross-boundary decodes (decoded in the first 2.5 s of the new slot) to the slot that captured
+    // them. FT4 hands off 0.6 s before the boundary, so a delayed decode is always the previous slot's.
+    let (cur_slot, into_ms) = s.mode.split(sec, ms);
+    let prev = if s.mode.is_ft4() { into_ms < 2_500 } else { into_ms < 2_500 && u32::from(origin_ms) > into_ms };
+    let slot_num = if prev { cur_slot.saturating_sub(1) } else { cur_slot };
+    let (freq, _) = band_for(s.mode, s.band);
     let before = live.len();
     live.push_with_meta(
         payload,
         freq_hz_tenths,
         snr_db,
-        start_hop,
+        start_ms,
         origin_ms,
         slot_num as u16,
         app.set.callsign.as_bytes(),

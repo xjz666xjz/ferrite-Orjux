@@ -1052,7 +1052,7 @@ fn ft8_lines<S: ChannelStore>(app: &App, cx: &Cx<S>, s: &screens::ft8::Ft8, d: &
 fn ft8_readback(d: &mut Desc, s: &screens::ft8::Ft8, data: &dyn crate::data::Data, radio: bool) {
     let live = data.ft8();
     let n = live.map_or(0, |a| a.len());
-    let (freq, name) = crate::ft8::band(s.band);
+    let (freq, name) = crate::ft8::band_for(s.mode, s.band);
     if let Some(l) = d.ln() {
         l.push(b"ft8");
         kn(l, "n", n as u32);
@@ -1062,7 +1062,7 @@ fn ft8_readback(d: &mut Desc, s: &screens::ft8::Ft8, data: &dyn crate::data::Dat
         kq(l, "freq", f.as_bytes());
         kq(l, "band", name.as_bytes());
         kq(l, "sb", if s.lsb { b"LSB" } else { b"USB" });
-        kq(l, "mode", b"WIDE");
+        kq(l, "mode", if s.mode.is_ft4() { b"FT4" } else { b"WIDE" });
         kn(l, "center", crate::ft8::center_hz(s.win) as u32);
         kn(l, "seq", s.seq as u32);
         kn(l, "radio", radio as u32);
@@ -1686,7 +1686,6 @@ pub fn id(s: Screen) -> &'static str {
         Screen::AutoReply(_) => "AutoReply",
         Screen::Dtmf(_) => "Dtmf",
         Screen::Pager(_) => "Pager",
-        Screen::Monitor(_) => "Monitor",
         Screen::MdcId(_) => "MDC ID",
         Screen::DtmfId(_) => "DTMF ID",
         Screen::Sat(s) => screens::sat::page_id(&s),

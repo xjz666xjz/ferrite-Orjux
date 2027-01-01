@@ -109,6 +109,8 @@ pub(crate) enum Act {
     Ft8UseGps,
     /// FT8 records, reached from the FT8 features list.
     Ft8Records,
+    /// FT8/FT4: switch the receive mode between FT8 and receive-only FT4.
+    Ft8Mode,
     /// DEC-20: C's page decoding on or off, from its card: the way out of Pager mode without the menus.
     PagerDecode,
     /// beta43: APRS 聊天卡片。
@@ -209,12 +211,13 @@ const STATION: [Opt; 3] = [
 ];
 /// FT8 features, from the settings page's fifth row (功能): the quick coordinates and callsign the
 /// operator needs before calling CQ, and the records page.
-const FT8: [Opt; 5] = [
+const FT8: [Opt; 6] = [
     ("固定为当前坐标", Act::Ft8FixHere, txt!("把当前 GPS 位置固定成 FT8 格网")),
     ("使用 GPS 坐标", Act::Ft8UseGps, txt!("清除固定格网，重新跟随 GPS")),
     ("设置呼号", Act::Open(Dest::Text(super::text::TextFor::Callsign)), txt!("FT8 与 APRS 共用的呼号")),
     ("手动输入格网", Act::Open(Dest::Text(super::text::TextFor::GridFt8)), txt!("4 位或 6 位梅登黑德格网")),
     ("通联记录", Act::Ft8Records, txt!("已保存的 FT8 通联")),
+    ("模式", Act::Ft8Mode, txt!("FT8 / FT4 接收监听切换；FT4 仅接收")),
 ];
 const CONTACTS: [Opt; 3] = [
     ("改名称", Act::Sel(Sel::Name, false), txt!("Up to 12 characters")),
@@ -258,7 +261,7 @@ pub(crate) fn title(of: Of) -> &'static [u8] {
         Of::PagerCard => b"Pager slot",
         Of::Station => b"APRS station",
         Of::Contacts => "联系人".as_bytes(),
-        Of::Ft8 => "FT8 功能".as_bytes(),
+        Of::Ft8 => "FT8/FT4 功能".as_bytes(),
     }
 }
 
@@ -427,6 +430,9 @@ impl View for Options {
                     let next = super::ft8_rec::open(app);
                     app.open_screen(next);
                 }
+                Act::Ft8Mode => {
+                    crate::ft8::toggle_mode(app, store.data());
+                }
             },
             (Key::Exit, Short) if self.confirm => app.screen = Screen::Options(Options { confirm: false, ..self }),
             (Key::Exit, Short) => app.back(),
@@ -452,11 +458,13 @@ impl View for Options {
         // one's reason
         let bad = malformed(self.of, cx.store.data());
         let decode: &[u8] = if app.set.pocsag_on { "开".as_bytes() } else { "关".as_bytes() };
+        let ft8_mode: &'static [u8] = crate::ft8::view(app).map_or(b"FT8".as_slice(), |s| s.mode.name().as_bytes());
         let right = |a: &Act| -> &[u8] {
             match a {
                 Act::Open(Dest::AprsTraffic) if bad.0 > 0 => bad.1.as_bytes(),
                 Act::Open(_) => b">",
                 Act::Ft8Records => b">",
+                Act::Ft8Mode => ft8_mode,
                 Act::PagerDecode => decode,
                 Act::Retries => retries.as_bytes(),
                 Act::Qsy => qsy.as_bytes(),

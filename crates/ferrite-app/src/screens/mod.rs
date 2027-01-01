@@ -84,7 +84,6 @@ pub mod log;
 pub mod map;
 pub mod lowpower;
 pub mod mdcid;
-pub mod monitor;
 pub mod msgs;
 pub mod nav;
 pub mod opts;
@@ -215,8 +214,6 @@ pub enum Screen {
     MdcId(mdcid::MdcId),
     /// DTMF ID 直接输入（设置 8 5 7 的 OK）：最多 16 位 DTMF 码。
     DtmfId(dtmfid::DtmfIdPad),
-    /// 监测解码（工具 → 监测解码）：铁路、海事、航空。
-    Monitor(monitor::Monitor),
     /// ACARS messages (chapter 27b, on trial).
     Acars(acars::Acars),
     /// FT8 monitor (pure receive).
@@ -296,7 +293,6 @@ macro_rules! each {
             Screen::Map($s) => $e,
             Screen::MdcId($s) => $e,
             Screen::DtmfId($s) => $e,
-            Screen::Monitor($s) => $e,
             Screen::Acars($s) => $e,
             Screen::Ft8($s) => $e,
             Screen::Ft8Records($s) => $e,

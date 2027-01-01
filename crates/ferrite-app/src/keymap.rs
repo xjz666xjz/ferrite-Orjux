@@ -64,8 +64,8 @@ pub const ACTIONS: [Entry; 29] = [
     Entry { name: "FT8", act: Act::Dest(Dest::Ft8) },
     // 反馈 4：APRS 一键调出（持有数字键的快捷动作，和 FT8 一样直接进组）。
     Entry { name: "APRS", act: Act::Dest(Dest::Group(5)) },
-    // 反馈：监测解码一键调出（26 号；数字键与侧键都可映射）。
-    Entry { name: "监测", act: Act::Dest(Dest::Monitor) },
+    // 原监测解码的 26 号槽位改为 FT4（同一 FT8 页面，长按 # 切换 FT8/FT4），保留 27/29 号已有映射不挪位。
+    Entry { name: "FT4", act: Act::Dest(Dest::Ft8) },
     // 0.9.14-beta9：DTMF 拨号一键调出（27 号）——通用信令得够得着，别藏在 0 8 5 1 里。
     Entry { name: "DTMF", act: Act::Dest(Dest::DtmfDialer) },
     // 0.9.15-beta9：反馈「快捷键里没有了收音机选项」——29 号是收音机子菜单（HF 模式 / FM 广播）。

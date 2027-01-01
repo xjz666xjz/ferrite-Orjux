@@ -36,7 +36,7 @@ udsp = { path = "digimodes/udsp" }
 udsc = { path = "digimodes/udsc" }
 uaprs = { path = "digimodes/uaprs", default-features = false }
 usstv = { path = "digimodes/usstv" }
-esftx = { path = "digimodes/esftx" } # FT8 receive (bg7nzl 0.1.1, vendored: FT4 and 12 kHz stripped for flash)
+esftx = { path = "digimodes/esftx" } # FT4/FT8 receive (bg7nzl 0.1.2, vendored full)
 
 [profile.release]
 opt-level = "z"

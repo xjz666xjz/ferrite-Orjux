@@ -90,7 +90,7 @@ const G2: [Entry; 6] = [
     Entry(concat!("本地区域|50 km|", txtc!("A zone of the channels within this range of you, nearest first. Needs a GPS fix or the fixed position (0 6 9)."))),
     Entry(concat!("FM 广播||", txtc!("Step, AGC, radio monitor, sleep timer."))),
 ];
-const G3: [Entry; 10] = [
+const G3: [Entry; 9] = [
     Entry(concat!("频谱|60 bars|", txtc!("Bars, step, speed, trigger, waterfall."))),
     Entry(concat!("频率计||", txtc!("Find a nearby transmitter's frequency and sub-tone."))),
     Entry(concat!("收音机|HF · FM|", txtc!("HF mode, or the FM broadcast receiver."))),
@@ -101,8 +101,6 @@ const G3: [Entry; 10] = [
     Entry(concat!("ACARS||", txtc!("Aircraft data messages (on trial)."))),
     // 一级菜单九格：解码与警报（MENU 0 4）并进工具的第九行，这一行是进那一组的门；第九格是 FT8。
     Entry(concat!("解码与警报|事件·寻呼|", txtc!("Every decode and alert."))),
-    // 工具第 10 行：监测解码。铁路、海事、航空三个频段的入口，BB 机实验移到「解码与警报」第 7 行。
-    Entry(concat!("监测解码|铁路·海事·航空|", txtc!("Rail, marine and air monitoring: start, channel groups, records."))),
 ];
 const G4: [Entry; 9] = [
     Entry(concat!("事件记录||", txtc!("Every decode and alert."))),
@@ -1862,10 +1860,6 @@ pub(crate) fn open_path(app: &mut App, p: &[u8], name: &str, ok: bool) {
     // 解码与警报第 8 行：寻狐测向。
     if p == [4, 8] {
         return app.open(crate::screens::nav::Dest::Fox);
-    }
-    // 工具第 10 行：监测解码的入口。
-    if p == [3, 10] {
-        return app.open(crate::screens::nav::Dest::Monitor);
     }
     // 解码与警报第 7 行：BB 机实验页。
     if p == [4, 7] {

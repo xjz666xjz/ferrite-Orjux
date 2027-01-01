@@ -384,10 +384,10 @@ fn titles_replace_until_a_line_then_append() {
 #[test]
 fn dt_is_tenths_from_the_nominal_half_second() {
     assert_eq!(ft8::dt_tenths(0, 0), -5, "the slot boundary is -0.5 s");
-    assert_eq!(ft8::dt_tenths(6, 0), 0, "0.48 s rounds to +0.0");
-    assert_eq!(ft8::dt_tenths(13, 0), 5, "1.04 s rounds to +0.5");
-    assert_eq!(ft8::dt_tenths(-4, 0), -8, "-0.32 s rounds to -0.8");
-    assert_eq!(ft8::dt_tenths(2, 320), ft8::dt_tenths(6, 0), "a late reset does not move the same signal");
+    assert_eq!(ft8::dt_tenths(480, 0), 0, "0.48 s rounds to +0.0");
+    assert_eq!(ft8::dt_tenths(1040, 0), 5, "1.04 s rounds to +0.5");
+    assert_eq!(ft8::dt_tenths(-320, 0), -8, "-0.32 s rounds to -0.8");
+    assert_eq!(ft8::dt_tenths(480, 320), ft8::dt_tenths(480, 0), "the same signal keeps its DT");
     let mut b = [0u8; 4];
     ft8::dt_text(5, &mut b);
     assert_eq!(&b, b"+0.5");

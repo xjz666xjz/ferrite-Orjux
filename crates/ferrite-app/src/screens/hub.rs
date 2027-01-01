@@ -75,7 +75,7 @@ pub(crate) const SKILLS: [Skill; 12] = [
     Skill::Open(Dest::Status),       // 7 显示：状态页
     Skill::Shortcut(2),              // 8 发射：循环功率
     Skill::Open(Dest::Status),       // 9 系统：状态页
-    Skill::Open(Dest::Monitor),      // * FT8：监测解码
+    Skill::Open(Dest::Ft8),          // * FT8/FT4：电台监测
     Skill::Open(Dest::AdvSquelch),   // 0 高级：高级静噪
     Skill::Open(Dest::BatteryCal),   // # 关于：电池校准
 ];

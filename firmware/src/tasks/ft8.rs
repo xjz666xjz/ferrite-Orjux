@@ -8,13 +8,13 @@ use crate::chan::DSP;
 use crate::store::Store;
 use ferrite_app::chan::ChannelStore;
 use ferrite_app::App;
-use ferrite_core::msg::{DspCmd, Ft8DspCfg, LiveAll};
+use ferrite_core::msg::{DspCmd, Ft8DspCfg, Ft8Mode, LiveAll};
 
 pub struct Ft8 {
     /// The config the DSP task was last given (`None`: the slot was released, or not yet told).
     last: Option<Ft8DspCfg>,
     wf_decoding: bool,
-    /// Milliseconds into the 15 s slot when hop 0 of the current capture began.
+    /// Milliseconds into the current FT8 (15 s) or FT4 (7.5 s) slot when the capture began.
     origin_ms: u16,
 }
 
@@ -61,7 +61,7 @@ impl Ft8 {
                 let mut more = true;
                 while more {
                     more = wf.decode_step(|hit| {
-                        app.ft8_heard(store, &hit.payload, hit.freq_hz_tenths, hit.snr_db, hit.start_hop, origin);
+                        app.ft8_heard(store, &hit.payload, hit.freq_hz_tenths, hit.snr_db, hit.start_ms, origin);
                         got = true;
                     });
                     if crate::hal::time::cycles().wrapping_sub(c0) >= budget {
@@ -81,20 +81,20 @@ impl Ft8 {
         }
         if FT8_WF_STATE.load(Acquire) != THREAD_OWNS && self.last != want && DSP.try_send(DspCmd::Ft8(want)).is_ok() {
             self.last = want;
-            self.origin_ms = slot_origin(app, store);
+            self.origin_ms = slot_origin(app, store, want.map_or(Ft8Mode::Wide, |c| c.mode));
         }
-        // Past 14.4 s of a Wide period (after a full 178-hop capture would have finished at 14.24 s):
-        // a slot opened mid-period still has its >= 100 hops decoded before `:15` resets the waterfall.
+        // In the last 600 ms of a slot, hand over a capture that did not reach its full handoff point
+        // (FT8 14.4 s / 100 hops, FT4 6.9 s / 70 hops) so a slot opened mid-period still decodes.
         FT8_WF_TRIGGER.store(early(app, store, want), Release);
         got
     }
 }
 
-/// Where hop 0 sits in the current 15 s slot, measured when the reset command is sent.
-fn slot_origin(app: &App, store: &Store) -> u16 {
+/// Milliseconds into the current slot when the reset command is sent.
+fn slot_origin(app: &App, store: &Store, mode: Ft8Mode) -> u16 {
     let (sec, ms) = ferrite_app::ft8::utc_clock(app, store.data());
-    let into = (sec % 15) * 1000 + u32::from(ms);
-    into.min(14_999) as u16
+    let (_, into) = mode.split(sec, ms);
+    into.min(mode.slot_ms() - 1) as u16
 }
 
 fn same_passband(a: Option<Ft8DspCfg>, b: Option<Ft8DspCfg>) -> bool {
@@ -102,7 +102,8 @@ fn same_passband(a: Option<Ft8DspCfg>, b: Option<Ft8DspCfg>) -> bool {
 }
 
 fn early(app: &App, store: &Store, want: Option<Ft8DspCfg>) -> bool {
-    let Some(_cfg) = want else { return false };
+    let Some(cfg) = want else { return false };
     let (sec, ms) = ferrite_app::ft8::utc_clock(app, store.data());
-    sec % 15 == 14 && ms >= 400
+    let (_, into) = cfg.mode.split(sec, ms);
+    into >= cfg.mode.slot_ms() - 600
 }

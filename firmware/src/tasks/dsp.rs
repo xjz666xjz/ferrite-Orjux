@@ -112,9 +112,9 @@ pub const DSP_OWNS: u8 = 0;
 pub const THREAD_OWNS: u8 = 1;
 pub const DONE_RESET: u8 = 2;
 pub static FT8_WF_STATE: AtomicU8 = AtomicU8::new(DSP_OWNS);
-/// Set near the end of a Wide 15 s period so a partial slot (>= [`FT8_PARTIAL_HOPS`] hops) still decodes.
+/// Set near the end of a slot so a partial capture still decodes; the receiver's own partial threshold
+/// (`WaterfallReceiver::partial_hops`) picks 100 hops for FT8 or 70 for FT4.
 pub static FT8_WF_TRIGGER: AtomicBool = AtomicBool::new(false);
-const FT8_PARTIAL_HOPS: u16 = 100;
 
 struct SlotCell(UnsafeCell<DecoderPool>);
 // SAFETY: accessed only through `slot_if_owned` on the DSP task when `FT8_WF_STATE != THREAD_OWNS`,
@@ -426,7 +426,7 @@ fn feed(x: &[i16], level: u16, heard: &mut bool, since_cap: &mut Option<u32>) {
     let Some(slot) = slot_if_owned() else { return };
     if FT8_WF_TRIGGER.load(Acquire) {
         if let Some((wf, handed)) = slot.ft8_waterfall_mut() {
-            if !*handed && wf.hops() >= FT8_PARTIAL_HOPS {
+            if !*handed && wf.hops() >= wf.partial_hops() {
                 *handed = true;
                 FT8_WF_TRIGGER.store(false, Release);
                 FT8_WF_STATE.store(THREAD_OWNS, Release);

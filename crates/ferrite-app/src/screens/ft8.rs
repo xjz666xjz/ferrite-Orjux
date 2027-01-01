@@ -106,7 +106,7 @@ pub(crate) fn send_rx(app: &mut App) {
         return;
     }
     let Some(s) = ft8::view(app) else { return };
-    let (freq, _) = ft8::band(s.band);
+    let (freq, _) = ft8::band_for(s.mode, s.band);
     app.out.push(RadioCmd::Ft8Rx { freq, lsb: s.lsb });
     app.radio.lease_at = app.now;
 }
@@ -116,7 +116,8 @@ fn put(app: &mut App, s: Ft8) {
 }
 
 fn toast(app: &mut App, body: &str) {
-    app.show_toast(b"FT8", body.as_bytes(), true);
+    let head = ft8::view(app).map_or(b"FT8".as_slice(), |s| s.mode.name().as_bytes());
+    app.show_toast(head, body.as_bytes(), true);
 }
 
 /// Any PTT starts/stops CQ on this page. The engine handles the preconditions and the existing QSO state.
@@ -178,6 +179,8 @@ fn on_key(s: Ft8, app: &mut App, e: KeyEvent, st: &impl ChannelStore) {
             }
         }
         Key::Left | Key::Right => band_step(app, s, if e.key == Key::Left { -1 } else { 1 }, data),
+        // Hold 0 switches FT8 / FT4; long # is the radio-wide keypad lock (KEY-13), so it cannot be used here.
+        Key::Digit(0) if long => toggle_mode_key(app, data),
         Key::Digit(0) => {
             if let Some(live) = data.ft8() {
                 live.clear();
@@ -225,6 +228,14 @@ fn on_key(s: Ft8, app: &mut App, e: KeyEvent, st: &impl ChannelStore) {
             }
         }
         _ => {}
+    }
+}
+
+fn toggle_mode_key(app: &mut App, data: &dyn crate::data::Data) {
+    ft8::toggle_mode(app, data);
+    // The list was cleared, so put the cursor back on row 0 as well.
+    if let Some(cur) = ft8::view(app) {
+        put(app, Ft8 { cur: Cursor::default(), ..cur });
     }
 }
 
@@ -396,7 +407,7 @@ fn draw(s: Ft8, app: &mut App, lcd: &mut impl Panel, live_all: &LiveAll, data: &
     let patch = ft8::patch_pct(live_all);
     let tx_on = ft8::tx_live(live_all) || s.tx;
     let clock = app.sat_now().is_some();
-    let (freq, name) = ft8::band(s.band);
+    let (freq, name) = ft8::band_for(s.mode, s.band);
 
     if s.opt == 0 {
         if page_changed {
@@ -423,7 +434,8 @@ fn draw(s: Ft8, app: &mut App, lcd: &mut impl Panel, live_all: &LiveAll, data: &
             draw_head(lcd, s, app, n, clock, patch, &h, freq, name);
         }
         draw_rows(lcd, s, app, live, n, ver, clock, ft8::effective_grid4(app, data));
-        draw_slot_bar(lcd, app, s, tx_on, clock, ft8::utc_clock(app, data).0);
+        let (sec, ms) = ft8::utc_clock(app, data);
+        draw_slot_bar(lcd, app, s, tx_on, clock, sec, ms);
         if app.dirty(R_LINE, Mix::new().h(&n).h(&s.cur.sel).h(&s.cur.top).h(&ver).get() | 1) {
             draw_scroll(lcd, s, n);
         }
@@ -432,6 +444,7 @@ fn draw(s: Ft8, app: &mut App, lcd: &mut impl Panel, live_all: &LiveAll, data: &
             R_TOP,
             Mix::new()
                 .h(&s.opt)
+                .n(s.mode as u32)
                 .h(&s.cur.sel)
                 .h(&ver)
                 .h(app.set.ft8_grid.as_bytes())
@@ -497,7 +510,9 @@ fn draw_head(
     let mut band = Buf::<8>::new();
     band.set(name.as_bytes());
     lcd.text4(144, 36, band.as_bytes(), &UI_14, BLUE, BG);
-    lcd.text4(144, 56, if s.lsb { b"LSB" } else { b"USB" }, &UI_12, SUB, BG);
+    let mut sb = Buf::<12>::new();
+    let _ = uwrite!(sb, "{} {}", s.mode.name(), if s.lsb { "LSB" } else { "USB" });
+    lcd.text4(144, 56, sb.as_bytes(), &UI_12, SUB, BG);
     let center = ft8::windows()[s.win as usize % ft8::windows().len()];
     let lo = center.saturating_sub(400);
     let hi = center.saturating_add(400);
@@ -516,6 +531,8 @@ fn draw_head(
         let mut st = Buf::<32>::new();
         if h.state == "发射中" {
             let _ = uwrite!(st, "TX {} Hz", app.set.ft8_tx_hz);
+        } else if s.mode.is_ft4() {
+            st.set("仅接收".as_bytes());
         } else if !clock && !app.set.ft8_hold_tx {
             st.set("等授时".as_bytes());
         } else {
@@ -545,7 +562,7 @@ fn draw_rows(
     mine: Option<[u8; 4]>,
 ) {
     if n == 0 {
-        if !app.dirty(R_ROW, Mix::new().h(&n).h(&clock).h(&app.set.ft8_hold_tx).get()) {
+        if !app.dirty(R_ROW, Mix::new().h(&n).n(s.mode as u32).h(&clock).h(&app.set.ft8_hold_tx).get()) {
             return;
         }
         lcd.fill(0, LIST_Y, 240, ROW_H * ROWS as i32, BG);
@@ -556,7 +573,9 @@ fn draw_rows(
         };
         let x = (240 - text4_width(t, &UI_12)) / 2;
         lcd.text4(x, LIST_Y + 84, t, &UI_12, SUB, BG);
-        let t2: &[u8] = if clock {
+        let t2: &[u8] = if s.mode.is_ft4() {
+            "FT4 仅接收 · 长按 0 切回 FT8".as_bytes()
+        } else if clock {
             "PTT 发 CQ · 长按 OK 设置".as_bytes()
         } else {
             "长按 OK 可先设呼号与格网".as_bytes()
@@ -572,12 +591,12 @@ fn draw_rows(
             lcd.fill(0, y, 240, ROW_H, BG);
             continue;
         }
-        if !app.dirty(R_ROW + row as usize, Mix::new().h(&i).h(&ver).h(&s.cur.sel).h(&clock).h(&mine).get()) {
+        if !app.dirty(R_ROW + row as usize, Mix::new().h(&i).h(&ver).h(&s.cur.sel).h(&clock).h(&mine).n(s.mode as u32).get()) {
             continue;
         }
         match live.and_then(|l| l.at(i)) {
             Some(Item::Title(text, len)) => paint_title(lcd, y, &text[..len as usize], i == s.cur.sel),
-            Some(Item::Heard(h)) => paint_row(lcd, y, &h, i == s.cur.sel, mine),
+            Some(Item::Heard(h)) => paint_row(lcd, y, &h, i == s.cur.sel, mine, s.mode),
             Some(Item::Tx { hz, text, len }) => paint_tx(lcd, y, hz, &text[..len as usize], i == s.cur.sel),
             None => lcd.fill(0, y, 240, ROW_H, BG),
         }
@@ -606,7 +625,7 @@ fn paint_tx(lcd: &mut impl Panel, y: i32, hz: u16, text: &[u8], sel: bool) {
     lcd.text4(8, y + 13, w::fit(line.as_bytes(), &UI_12, 224), &UI_12, fg, bg);
 }
 
-fn paint_row(lcd: &mut impl Panel, y: i32, h: &Heard, sel: bool, mine: Option<[u8; 4]>) {
+fn paint_row(lcd: &mut impl Panel, y: i32, h: &Heard, sel: bool, mine: Option<[u8; 4]>, mode: Ft8Mode) {
     let bg = if sel { BLUE } else { BG };
     let fg = if sel { BLUE_FG } else if h.to_me { WHITE } else { SUB };
     lcd.fill(0, y, 240, ROW_H - 1, bg);
@@ -650,7 +669,7 @@ fn paint_row(lcd: &mut impl Panel, y: i32, h: &Heard, sel: bool, mine: Option<[u
         let dw = text4_width(d.as_bytes(), &UI_12);
         lcd.text4(199 - dw, y + 13, d.as_bytes(), &UI_12, if sel { BLUE_FG } else { SUB }, bg);
     }
-    let tm = slot_hhmm(h.slot_id);
+    let tm = slot_hhmm(h.slot_id, mode);
     lcd.text4(202, y + 13, &tm, &UI_12, if sel { BLUE_FG } else { DIM }, bg);
     let _ = fg;
 }
@@ -666,10 +685,11 @@ fn draw_scroll(lcd: &mut impl Panel, s: Ft8, n: u16) {
     }
 }
 
-fn draw_slot_bar(lcd: &mut impl Panel, app: &mut App, s: Ft8, tx_on: bool, clock: bool, sec: u32) {
-    let mut key = Mix::new().h(&tx_on).h(&clock).h(&s.win).get();
+fn draw_slot_bar(lcd: &mut impl Panel, app: &mut App, s: Ft8, tx_on: bool, clock: bool, sec: u32, ms: u16) {
+    let (_, into) = s.mode.split(sec, ms);
+    let mut key = Mix::new().h(&tx_on).h(&clock).h(&s.win).n(s.mode as u32).get();
     if clock {
-        key = key.wrapping_add(sec % 15 + 1);
+        key = key.wrapping_add(into / 250 + 1);
     }
     if !app.dirty(R_NOTE, key | 1) {
         return;
@@ -678,7 +698,7 @@ fn draw_slot_bar(lcd: &mut impl Panel, app: &mut App, s: Ft8, tx_on: bool, clock
     if !clock {
         return;
     }
-    let done = (240 * (sec % 15) / 15) as i32;
+    let done = (240 * into / s.mode.slot_ms()) as i32;
     lcd.fill(0, 96, done, 3, if tx_on { RED } else { GREEN });
     for q in 1..4 {
         lcd.fill(q * 60, 96, 1, 3, BG);
@@ -694,7 +714,9 @@ fn draw_settings(
     data: &dyn crate::data::Data,
 ) {
     lcd.fill(0, 20, 240, 280, BG);
-    lcd.text4(8, 40, "FT8 设置".as_bytes(), &UI_14, TEXT, BG);
+    let mut title = Buf::<16>::new();
+    let _ = uwrite!(title, "{} 设置", s.mode.name());
+    lcd.text4(8, 40, title.as_bytes(), &UI_14, TEXT, BG);
     let h = head(live, s.tx);
     let state = if !clock && !app.set.ft8_hold_tx && h.state == "守听" { "等授时" } else { h.state };
     let sw = text4_width(state.as_bytes(), &UI_12);
@@ -750,11 +772,11 @@ const OPT_HELP: [&[u8]; OPT_ROWS] = [
     b"\xE5\x9B\xBA\xE5\xAE\x9A\xE5\x9D\x90\xE6\xA0\x87\xE3\x80\x81GPS\xE3\x80\x81\xE5\x91\xBC\xE5\x8F\xB7\xE4\xB8\x8E\xE8\xAE\xB0\xE5\xBD\x95", // 固定坐标、GPS、呼号与记录
 ];
 
-fn slot_hhmm(slot_id: u16) -> [u8; 5] {
+fn slot_hhmm(slot_id: u16, mode: Ft8Mode) -> [u8; 5] {
     if slot_id == 0 {
         return *b"--:--";
     }
-    let secs = u32::from(slot_id) * 15;
+    let secs = u32::from(slot_id) * mode.slot_ms() / 1000;
     let h = (secs / 3600) % 24;
     let m = (secs / 60) % 60;
     [b'0' + (h / 10) as u8, b'0' + (h % 10) as u8, b':', b'0' + (m / 10) as u8, b'0' + (m % 10) as u8]
@@ -762,7 +784,7 @@ fn slot_hhmm(slot_id: u16) -> [u8; 5] {
 
 impl View for Ft8 {
     fn name(self) -> &'static str {
-        "FT8"
+        self.mode.name()
     }
 
     fn own_arrows(self) -> bool {
@@ -804,6 +826,8 @@ impl View for Ft8 {
     fn hints(self, _: &App) -> Hints {
         if self.opt != 0 {
             Hints::new(&[("OK", "修改"), ("#", "复位"), ("BACK", "关闭")])
+        } else if self.mode.is_ft4() {
+            Hints::new(&[(ARROWS_LR, "波段"), ("0长按", "FT8"), ("长按OK", "设置")])
         } else {
             Hints::new(&[(ARROWS_LR, "波段"), ("OK", "回复"), ("PTT", "呼叫")])
         }

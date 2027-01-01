@@ -13,7 +13,7 @@
 edition = "2021"
 rust-version = "1.88"
 name = "esftx"
-version = "0.1.1"
+version = "0.1.2"
 authors = ["bg7nzl <bg7nzl@163.com>"]
 build = "build.rs"
 autolib = false
@@ -21,7 +21,7 @@ autobins = false
 autoexamples = false
 autotests = false
 autobenches = false
-description = "Embedded System FTx (vendored for Ferrite Orjux): heapless streaming FT8 receiver, encoder and callsign hashing. FT4 and the 12 kHz path are removed to fit the F403A image."
+description = "Embedded System FTx: heapless streaming and narrowband FT4/FT8 receivers, encoder and callsign hashing"
 readme = "README.md"
 license = "MIT"
 repository = "https://github.com/bg7nzl/esftx"
@@ -30,10 +30,14 @@ repository = "https://github.com/bg7nzl/esftx"
 name = "esftx"
 path = "src/lib.rs"
 
+[[example]]
+name = "pcm"
+path = "examples/pcm.rs"
+
 [[test]]
 name = "codec"
 path = "tests/codec.rs"
 
-# Ferrite Orjux: vendored from the crates.io release 0.1.1, unchanged apart from the FT4 and 12 kHz strip
-# (src/lib.rs: `Mode`, `SampleRate`; src/audio.rs; src/fec.rs; src/search.rs) and the removal of `tests/receiver.rs`
-# and `examples/pcm.rs`, which only exercise those two. `tests/codec.rs` still runs.
+[[test]]
+name = "receiver"
+path = "tests/receiver.rs"

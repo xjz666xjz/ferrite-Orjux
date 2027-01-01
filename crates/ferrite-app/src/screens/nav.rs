@@ -141,8 +141,6 @@ pub enum Dest {
     MdcId,
     /// 设置 8 5 7 的 OK：DTMF ID 直接输入（最多 16 位）。
     DtmfId,
-    /// 工具页第 10 行：监测解码（铁路、海事、航空）。
-    Monitor,
     /// C3: APRS heard (MENU 0 5 1).
     AprsHeard,
     /// C4: one APRS station.
@@ -276,7 +274,6 @@ impl Dest {
             Pager => ("BB 机实验", "27", "C1c"),
             MdcId => ("MDC ID", "8", "B29"),
             DtmfId => ("DTMF ID", "17", "B30"),
-            Monitor => ("监测解码", "39", "B28"),
             AprsHeard => ("APRS 听到的", "25", "C3"),
             AprsStation => ("APRS station", "25", "C4"),
             AprsSent => ("APRS sent", "25", "C3a"),
@@ -564,7 +561,6 @@ pub fn enter(dest: Dest, app: &mut App) -> Screen {
         Dest::Pager => super::pager::Pager::open(app),
         Dest::MdcId => Screen::MdcId(super::mdcid::MdcId::new()),
         Dest::DtmfId => Screen::DtmfId(super::dtmfid::DtmfIdPad::new(app.set.dtmf_id)),
-        Dest::Monitor => Screen::Monitor(super::monitor::Monitor::new()),
         Dest::Acars => super::acars::open(app),
         Dest::Ft8 => super::ft8::open(app),
         Dest::Fox => super::fox::open(app),

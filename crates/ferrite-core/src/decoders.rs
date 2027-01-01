@@ -428,7 +428,11 @@ impl DecoderPool {
 }
 
 fn apply_ft8(d: &mut Ft8Decoder, cfg: Ft8DspCfg) {
-    let reset = d.cfg.band != cfg.band || d.cfg.seq != cfg.seq || d.cfg.center_hz != cfg.center_hz || d.cfg.invert != cfg.invert;
+    let reset = d.cfg.mode != cfg.mode
+        || d.cfg.band != cfg.band
+        || d.cfg.seq != cfg.seq
+        || d.cfg.center_hz != cfg.center_hz
+        || d.cfg.invert != cfg.invert;
     d.cfg = cfg;
     d.wf_handed = false;
     let rx = &mut *d.rx;
@@ -439,6 +443,7 @@ fn apply_ft8(d: &mut Ft8Decoder, cfg: Ft8DspCfg) {
 }
 
 fn tune_waterfall(rx: &mut crate::ft8rx::WaterfallReceiver, cfg: Ft8DspCfg) {
+    rx.set_mode(cfg.mode);
     rx.set_center_hz(cfg.center_hz);
     rx.set_invert_tones(cfg.invert);
 }
@@ -447,7 +452,7 @@ fn tune_waterfall(rx: &mut crate::ft8rx::WaterfallReceiver, cfg: Ft8DspCfg) {
 fn push_ft8(d: &mut Ft8Decoder, block: &[i16], on_wf_ready: fn()) {
     let rx = &mut *d.rx;
     rx.push_24k(block);
-    if rx.hops() >= crate::ft8rx::WF_HOPS && !d.wf_handed {
+    if rx.hops() >= rx.handoff_hops() && !d.wf_handed {
         d.wf_handed = true;
         on_wf_ready();
     }

@@ -1,11 +1,10 @@
-//! FT8 on `esftx` (bg7nzl, 0.1.1): the Wide slot's receiver, the candidates it queues, and the text side
+//! FT4/FT8 on `esftx` (bg7nzl, 0.1.2): the streaming receiver, the candidates it queues, and the text side
 //! (payload <-> line, tones for the transmitter) that `uft8` used to provide.
 //!
-//! `esftx` filters, FFTs and scores the whole 200-2900 Hz audio band every 80 ms hop inside
-//! [`WaterfallReceiver::push_24k`], so the DSP task pays the search and only the LDPC belongs to the UI task:
-//! [`WaterfallReceiver::decode_step`] takes one queued candidate per call, which is the 8 ms slice
-//! `firmware/src/tasks/ft8.rs` asks for. `start_hop` and `freq_hz_tenths` keep the units the rest of the firmware
-//! reads (`uft8`'s `WaterfallHit`): hops of 80 ms from the capture's first sample, and audio Hz x 10.
+//! `esftx` filters, FFTs and scores the audio band inside [`WaterfallReceiver::push_24k`], so the DSP task pays
+//! the search and only the LDPC belongs to the UI task: [`WaterfallReceiver::decode_step`] takes one queued
+//! candidate per call, which is the 8 ms slice `firmware/src/tasks/ft8.rs` asks for. `start_ms` and
+//! `freq_hz_tenths` are milliseconds from the capture's first sample and audio Hz x 10.
 //!
 //! `esftx` is `no_std`, has no unsafe and no third-party dependencies; its receiver is `13 KB` of `f32`-free
 //! integer state, which the pool zeroes and then [`WaterfallReceiver::init_in_place`]s in place (ferrite#73).
@@ -15,13 +14,19 @@ use core::mem::ManuallyDrop;
 use esftx::{Candidate, Config, Decoder, Mode, Payload, SampleRate};
 
 use crate::decoders::RATE_HZ;
+use crate::msg::Ft8Mode;
 
-/// One hop (`esftx`'s row spacing, and the unit `start_hop` counts in).
+/// One hop: the feeding-count unit for handoff timing (not an `esftx` FT4 row, which is 12 ms).
 pub const HOP_MS: i64 = 80;
 /// Samples per hop at 24 kHz.
 pub const HOP_SAMPLES: u32 = RATE_HZ / 1000 * HOP_MS as u32;
-/// Hops in a full Wide capture (14.24 s): the DSP task hands the receiver to the UI task here.
+/// Hops in a full FT8 capture (14.24 s): the DSP task hands the receiver to the UI task here.
 pub const WF_HOPS: u16 = 178;
+/// Hops in a full FT4 capture (7.04 s), leaving the UI task time before the 7.5 s slot boundary.
+pub const WF_HOPS_FT4: u16 = 88;
+/// Minimum capture for the late-slot partial handoff: 100 hops (8 s) for FT8, 70 hops (5.6 s) for FT4.
+pub const PARTIAL_HOPS: u16 = 100;
+pub const PARTIAL_HOPS_FT4: u16 = 70;
 /// Candidates waiting for the UI task. One hop can emit one per track found, and the DSP task keeps finding
 /// while the UI decodes in 8 ms slices: eight is a burst's worth at the pool's RAM.
 pub const QUEUE: usize = 8;
@@ -35,7 +40,9 @@ const LINE_MAX: usize = 40;
 pub struct WaterfallHit {
     pub payload: [u8; 10],
     pub freq_hz_tenths: u16,
-    pub start_hop: i16,
+    /// Candidate frame start in milliseconds from the capture's first sample (`esftx` already compensates
+    /// its FIR group delay).
+    pub start_ms: i16,
     pub snr_db: i8,
 }
 
@@ -81,7 +88,7 @@ pub struct WaterfallReceiver {
 const _: () = assert!(!core::mem::needs_drop::<WaterfallReceiver>());
 
 impl WaterfallReceiver {
-    /// 24 kHz FT8: the pool feeds `RATE_HZ` samples and only Wide exists (the whole audio band is searched).
+    /// 24 kHz FT8 (the default on init/reset); [`Self::set_mode`] switches the stream to FT4.
     const CFG: Config = Config::new(Mode::Ft8, SampleRate::Hz24000);
 
     /// Initialise over bytes the pool has zeroed, with no 13 KB stack temporary (ferrite#73).
@@ -102,6 +109,25 @@ impl WaterfallReceiver {
         // Zeroed bytes plus `reset` is `new`: every field either resets here or reads 0 as empty.
         let Self { rx, .. } = self;
         rx.reset(self.cfg);
+    }
+
+    /// Switch between FT8 and FT4; a real change restarts the capture under the new stream config.
+    pub fn set_mode(&mut self, mode: Ft8Mode) {
+        let m = if mode.is_ft4() { Mode::Ft4 } else { Mode::Ft8 };
+        if self.cfg.mode != m {
+            self.cfg.mode = m;
+            self.clear();
+        }
+    }
+
+    /// Hops after which a full capture is handed to the UI task (FT8 178, FT4 88).
+    pub fn handoff_hops(&self) -> u16 {
+        if self.cfg.mode == Mode::Ft4 { WF_HOPS_FT4 } else { WF_HOPS }
+    }
+
+    /// Minimum hops for the late-slot partial handoff.
+    pub fn partial_hops(&self) -> u16 {
+        if self.cfg.mode == Mode::Ft4 { PARTIAL_HOPS_FT4 } else { PARTIAL_HOPS }
     }
 
     /// Reverse the tone order for radios whose audio spectrum is mirrored.
@@ -163,12 +189,10 @@ impl WaterfallReceiver {
 
     fn drain(&mut self, c: &Candidate, emit: &mut impl FnMut(WaterfallHit)) {
         let Some(payload) = self.dec.decode(c, ITERATIONS) else { return };
-        // `esftx` compensates its FIR's group delay by 3 ms, so adding it back lands on the hop boundary.
-        let hop = c.start_ms + 3;
         emit(WaterfallHit {
             payload: payload.to_bytes(),
             freq_hz_tenths: (c.hz * 10.0).clamp(0.0, f32::from(u16::MAX)) as u16,
-            start_hop: (hop.max(0) / HOP_MS).min(i64::from(i16::MAX)) as i16,
+            start_ms: c.start_ms.clamp(0, i64::from(i16::MAX)) as i16,
             snr_db: c.snr_db,
         });
     }
@@ -284,5 +308,47 @@ mod tests {
         let bytes = core::mem::size_of::<WaterfallReceiver>();
         std::println!("esftx slot: {bytes} B (receiver {} B)", core::mem::size_of::<esftx::Receiver>());
         assert!(bytes <= crate::decoders::BUDGET, "{bytes} B");
+    }
+
+    #[test]
+    fn ft4_stream_decodes_a_slot_at_24k() {
+        extern crate std;
+        use std::vec::Vec;
+        let payload = encode_message("CQ BG7NZL OL63").expect("pack");
+        let tones = Payload::from_bytes(payload).expect("payload").ft4_tones();
+        let t0 = HOP_SAMPLES as usize * 0 + 12_000; // 500 ms nominal FT4 start
+        let sym = 24_000 * 48 / 1000;
+        let total = 24_000 * 75 / 10;
+        let mut pcm = Vec::new();
+        pcm.resize(total, 0i16);
+        let mut phase = 0.0f64;
+        let step = core::f64::consts::TAU / 24_000.0;
+        let mut at = t0;
+        for &tone in tones.iter() {
+            let f = 1_500.0 + f64::from(tone) * (1_000.0 / 48.0);
+            for _ in 0..sym {
+                if at < pcm.len() {
+                    pcm[at] = (phase.sin() * 9_000.0) as i16;
+                }
+                phase += step * f;
+                at += 1;
+            }
+        }
+        let mut rx: WaterfallReceiver = unsafe { core::mem::zeroed() };
+        rx.init_in_place();
+        rx.set_mode(Ft8Mode::Ft4);
+        assert_eq!(rx.handoff_hops(), WF_HOPS_FT4);
+        for chunk in pcm.chunks(192) {
+            rx.push_24k(chunk);
+            if rx.hops() >= rx.partial_hops() {
+                break;
+            }
+        }
+        let mut hits = Vec::new();
+        rx.decode(|h| hits.push(h));
+        assert!(hits.iter().any(|h| h.payload == payload), "no FT4 decode; hits={}", hits.len());
+        let hit = hits.iter().find(|h| h.payload == payload).unwrap();
+        assert!((i32::from(hit.start_ms) - 500).abs() <= 30, "start_ms={}", hit.start_ms);
+        std::println!("ft4 hit: start_ms={} hz={} snr={}", hit.start_ms, hit.freq_hz_tenths, hit.snr_db);
     }
 }

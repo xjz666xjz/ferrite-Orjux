@@ -1,30 +1,46 @@
 // Copyright (c) 2026 bg7nzl <bg7nzl@163.com>
-use crate::{tables::*, Config, Mode};
+use crate::{tables::*, Config, Mode, SampleRate};
 
 pub(crate) const BINS: usize = 432;
 
 impl Mode {
     // Analysis grid, compensating the FIR group delay to the nearest ms.
     pub(crate) fn window_start_ms(self, hop: i64) -> i64 {
-        hop * 80 - 3
+        let delay = match self {
+            Self::Ft4 => 1,
+            Self::Ft8 => 3,
+        };
+        hop * i64::from(self.symbol_ms() / self.hops() as u32) - delay
     }
 
     pub(crate) const fn bins(self) -> usize {
-        BINS
+        match self {
+            Self::Ft4 => 288,
+            Self::Ft8 => BINS,
+        }
     }
 
     pub(crate) fn first_bin(self) -> usize {
-        32
+        match self {
+            Self::Ft4 => 12,
+            Self::Ft8 => 32,
+        }
     }
 
     // Number of FFT bins per tone spacing. FT4 uses 2x zero padding.
     pub(crate) fn grid(self) -> usize {
-        1
+        match self {
+            Self::Ft4 => 2,
+            Self::Ft8 => 1,
+        }
     }
 
     // Both reciprocals are exact powers of two.
     pub(crate) fn bin_step(self) -> f32 {
-        1.0
+        match self {
+            Self::Ft4 => 0.5,
+            Self::Ft8 => 1.0,
+        }
     }
 }
 
@@ -39,7 +55,7 @@ fn rotate(r: i32, i: i32, index: usize) -> (i32, i32) {
     ((r * c - i * s + 16384) >> 15, (r * s + i * c + 16384) >> 15)
 }
 
-fn fft(z: &mut [Complex], mut headroom: u32, mut step: usize) {
+pub(crate) fn fft(z: &mut [Complex], mut headroom: u32, mut step: usize) {
     let mut stride = 512 / step;
     while step < z.len() {
         let shift = u32::from(headroom == 0);
@@ -71,7 +87,7 @@ fn power(z: &[Complex], k: usize) -> u32 {
 }
 
 #[inline(always)]
-fn windowed(s: i16, window: &[i16], n: usize, p: usize) -> i16 {
+pub(crate) fn windowed(s: i16, window: &[i16], n: usize, p: usize) -> i16 {
     ((i32::from(s) * i32::from(window[p.min(n - p)]) + 32768) >> 16) as i16
 }
 
@@ -86,6 +102,7 @@ pub(crate) struct Audio {
     delay: [i16; 256],
     cursor: u8,
     lag: i32,
+    isolate: bool,
     ring: [i16; 1024],
     filled: usize,
     work: [Complex; 512],
@@ -97,6 +114,7 @@ impl Audio {
             delay: [0; 256],
             cursor: 0,
             lag: 0,
+            isolate: false,
             ring: [0; 1024],
             filled: 0,
             work: [[0; 2]; 512],
@@ -107,6 +125,7 @@ impl Audio {
         self.delay.fill(0);
         self.cursor = 0;
         self.lag = 0;
+        self.isolate = false;
         self.filled = 0;
     }
 
@@ -118,13 +137,22 @@ impl Audio {
         // Mirror the delay line so the inner product has no wrap or branch.
         self.delay[cursor] = sample;
         self.delay[cursor + 128] = sample;
-        let phases = 4;
+        let phases = if cfg.rate == SampleRate::Hz24000 {
+            4
+        } else {
+            8
+        };
         let lag = self.lag;
         self.lag += phases;
         if lag < 0 {
             return false;
         }
-        let (bank, period, n, taps): (&[i16], _, _, usize) = (&FIR8_24, 15, 1024, 128);
+        let (bank, period, n, taps): (&[i16], _, _, usize) = match (cfg.mode, cfg.rate) {
+            (Mode::Ft8, SampleRate::Hz24000) => (&FIR8_24, 15, 1024, 128),
+            (Mode::Ft8, SampleRate::Hz12000) => (&FIR8_12, 15, 1024, 64),
+            (Mode::Ft4, SampleRate::Hz24000) => (&FIR4_24, 9, 512, 48),
+            (Mode::Ft4, SampleRate::Hz12000) => (&FIR4_12, 9, 512, 24),
+        };
         self.lag -= period;
         let from = lag as usize * taps;
         let samples = &self.delay[cursor..cursor + taps];
@@ -168,8 +196,12 @@ impl Audio {
         let shift = usize::BITS - z.len().ilog2();
         let first = mode.first_bin();
         let count = mode.bins();
-        let n = 1024;
-        let window: &[i16] = &WIN8;
+        let n = 1024 / mode.grid();
+        let window: &[i16] = match mode {
+            Mode::Ft8 => &WIN8,
+            Mode::Ft4 if self.isolate => &HANN4,
+            Mode::Ft4 => &WIN4,
+        };
         // Reserve one guard bit for the complex magnitude, a second for
         // full-scale PCM. Every butterfly beyond the headroom halves both outputs.
         let mut peak = 0u16;
@@ -180,30 +212,42 @@ impl Audio {
             peak |= r.unsigned_abs() | i.unsigned_abs();
             let at = j.reverse_bits() >> shift;
             z[at] = [r, i];
-        }
-        fft(z, peak.leading_zeros().saturating_sub(2), 1);
-        let bins = &mut row[..count];
-        // Four steps per octave of power. Find the median in a histogram so
-        // a loud carrier does not set the gain for the entire passband.
-        let mut hist = [0u16; 32];
-        let mut peak = 0;
-        for (i, level) in bins.iter_mut().enumerate() {
-            let log = log_power(power(z, i + first)) as usize;
-            hist[log / 4] += 1;
-            peak = peak.max(log);
-            *level = log as i8;
-        }
-        let mut total = 0;
-        let mut floor = peak.saturating_sub(64);
-        for (i, &num) in hist.iter().enumerate() {
-            total += num;
-            if total as usize >= count / 2 {
-                floor = floor.max(i * 4 + 2);
-                break;
+            // With zero padding, the first bit-reversed butterfly has a
+            // zero right input. Write its two equal outputs and skip that pass.
+            if n == 512 {
+                z[at + 1] = [r, i];
             }
         }
-        for v in bins {
-            *v = (i16::from(*v) - floor as i16).clamp(-12, 64) as i8;
+        fft(z, peak.leading_zeros().saturating_sub(2), 1024 / n);
+        let bins = &mut row[..count];
+        // A carrier >25 dB above the floor calls for lower sidelobes
+        // on the next overlapping FT4 window. Otherwise favor sensitivity.
+        self.isolate = normalize(bins, |i| power(z, i + first)) > 34;
+    }
+}
+
+pub(crate) fn normalize(bins: &mut [i8], mut power_at: impl FnMut(usize) -> u32) -> usize {
+    // Four steps per octave of power. Find the median in a histogram so
+    // a loud carrier does not set the gain for the entire passband.
+    let mut hist = [0u16; 32];
+    let mut peak = 0;
+    for (i, level) in bins.iter_mut().enumerate() {
+        let log = log_power(power_at(i)) as usize;
+        hist[log / 4] += 1;
+        peak = peak.max(log);
+        *level = log as i8;
+    }
+    let mut total = 0;
+    let mut floor = peak.saturating_sub(64);
+    for (i, &num) in hist.iter().enumerate() {
+        total += num;
+        if total as usize >= bins.len() / 2 {
+            floor = floor.max(i * 4 + 2);
+            break;
         }
     }
+    for v in bins {
+        *v = (i16::from(*v) - floor as i16).clamp(-12, 64) as i8;
+    }
+    peak.saturating_sub(floor)
 }

@@ -1,5 +1,5 @@
 // Copyright (c) 2026 bg7nzl <bg7nzl@163.com>
-//! Streaming FT4/FT8 reception, message packing and channel coding.
+//! Streaming and narrowband FT4/FT8 reception, message packing and channel coding.
 #![doc = include_str!("../README.md")]
 #![no_std]
 #![forbid(unsafe_code)]
@@ -9,6 +9,7 @@ mod callsign;
 mod encode;
 mod fec;
 mod message;
+mod narrow;
 mod search;
 mod tables {
     include!(concat!(env!("OUT_DIR"), "/tables.rs"));
@@ -18,24 +19,30 @@ pub use callsign::{CallsignHash, CallsignTable};
 pub use encode::EncodeError;
 pub use fec::Decoder;
 pub use message::{Message, Payload};
+pub use narrow::NarrowReceiver;
 pub use search::Receiver;
 
 const _: () = assert!(core::mem::size_of::<Receiver>() <= 13 * 1024);
+const _: () = assert!(core::mem::size_of::<NarrowReceiver>() <= 13 * 1024);
 
 // Named so the DSP interrupt reads them from zero-wait flash, not an anonymous slow constant.
 static FT8_SYNC: [u8; 7] = [3, 1, 4, 0, 6, 5, 2];
+static FT4_SYNC: [[u8; 4]; 4] = [[0, 1, 3, 2], [1, 0, 2, 3], [2, 3, 1, 0], [3, 2, 0, 1]];
 static FT8_LABELS: [u8; 8] = [0, 1, 3, 2, 6, 4, 5, 7];
+static FT4_LABELS: [u8; 4] = [0, 1, 3, 2];
 
-/// FT8 only: Ferrite's Orjux build carries no FT4 (the mode, its tables and its 12 kHz path are stripped from
-/// this vendored copy to keep the F403A image inside its flash).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
+    Ft4,
     Ft8,
 }
 
 impl Mode {
     pub const fn symbol_ms(self) -> u32 {
-        160
+        match self {
+            Self::Ft8 => 160,
+            Self::Ft4 => 48,
+        }
     }
 
     pub fn spacing_hz(self) -> f32 {
@@ -43,25 +50,38 @@ impl Mode {
     }
 
     fn bits_per_symbol(self) -> usize {
-        3
+        match self {
+            Self::Ft4 => 2,
+            Self::Ft8 => 3,
+        }
     }
 
     fn hops(self) -> usize {
-        2
+        match self {
+            Self::Ft4 => 4,
+            Self::Ft8 => 2,
+        }
     }
 
-    fn sync(self, _block: usize) -> &'static [u8] {
-        &FT8_SYNC
+    fn sync(self, block: usize) -> &'static [u8] {
+        match self {
+            Self::Ft8 => &FT8_SYNC,
+            Self::Ft4 => &FT4_SYNC[block],
+        }
     }
 
     // Indexed by ascending physical tone, not by message bits (QEX Table 3).
     fn labels(self) -> &'static [u8] {
-        &FT8_LABELS
+        match self {
+            Self::Ft8 => &FT8_LABELS,
+            Self::Ft4 => &FT4_LABELS,
+        }
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SampleRate {
+    Hz12000,
     Hz24000,
 }
 

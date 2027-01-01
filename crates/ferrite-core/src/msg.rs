@@ -391,13 +391,42 @@ pub struct CwDone {
     pub text: crate::cwrx::Heard,
 }
 
-/// Which FT8 receiver occupies the decoder slot.
+/// Which FTx receiver occupies the decoder slot.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Ft8Mode {
-    /// 800 Hz waterfall window (the only receiver).
+    /// FT8, 15 s slots (`esftx`'s Wide FT8 receiver).
     #[default]
     Wide = 0,
+    /// FT4, 7.5 s slots (receive-only prototype; `esftx`'s FT4 receiver).
+    Ft4 = 1,
+}
+
+impl Ft8Mode {
+    /// True for FT4's 7.5 s slots.
+    pub const fn is_ft4(self) -> bool {
+        matches!(self, Self::Ft4)
+    }
+
+    pub const fn slot_ms(self) -> u32 {
+        if self.is_ft4() { 7_500 } else { 15_000 }
+    }
+
+    pub const fn name(self) -> &'static str {
+        if self.is_ft4() { "FT4" } else { "FT8" }
+    }
+
+    /// UTC slot index and milliseconds into that slot. Both FT8's 15 s and FT4's 7.5 s boundaries divide a
+    /// 15 s cycle, so this needs no 64-bit division: `(sec / 15, (sec % 15) * 1000 + ms)` split in two for FT4.
+    pub fn split(self, sec: u32, ms: u16) -> (u32, u32) {
+        let cycle = sec / 15;
+        let in15 = (sec % 15) * 1000 + u32::from(ms);
+        if self.is_ft4() {
+            if in15 >= 7_500 { (cycle * 2 + 1, in15 - 7_500) } else { (cycle * 2, in15) }
+        } else {
+            (cycle, in15)
+        }
+    }
 }
 
 /// FT8 decoder configuration. `seq` changes when the operator presses `0` or changes mode or band,

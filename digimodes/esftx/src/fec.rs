@@ -1,8 +1,11 @@
 // Copyright (c) 2026 bg7nzl <bg7nzl@163.com>
 use crate::{
     tables::{EDGES, PARITY},
-    Candidate, Mode, Payload,
+    Candidate, Drift, Mode, Payload,
 };
+
+// QEX Appendix A, MSB first. The CRC protects the scrambled bits.
+const WHITEN: u128 = 0x094b_d136_9611_4f2a_b7c5;
 
 fn crc(bits: u128) -> u16 {
     // Keep the CRC-14 left justified in a 16-bit register. Ten bytes
@@ -31,8 +34,8 @@ fn crc(bits: u128) -> u16 {
 
 impl Payload {
     /// Systematic LDPC codeword in transmission order, one bit per byte.
-    pub fn codeword(self, _mode: Mode) -> [u8; 174] {
-        let data = self.bits();
+    pub fn codeword(self, mode: Mode) -> [u8; 174] {
+        let data = self.bits() ^ if mode == Mode::Ft4 { WHITEN } else { 0 };
         let word = (data << 14) | u128::from(crc(data));
         let lo = word as u32;
         let mid = (word >> 32) as u32;
@@ -49,6 +52,13 @@ impl Payload {
             *bit = (((a & lo) ^ (b & mid) ^ (c & hi)).count_ones() & 1) as u8;
         }
         bits
+    }
+
+    /// Logical tones, including both zero-valued ramp symbols.
+    pub fn ft4_tones(self) -> [u8; 105] {
+        let mut tones = [0; 105];
+        self.fill_tones(Mode::Ft4, &mut tones[1..104]);
+        tones
     }
 
     /// Logical tones, including all three synchronization blocks.
@@ -106,7 +116,19 @@ impl Decoder {
     /// significant fallback displacement can get a second attempt.
     /// Zero checks the original hard decisions once, without correction.
     pub fn decode(&mut self, c: &Candidate, iterations: u8) -> Option<Payload> {
-        self.decode_once(c, iterations)
+        let result = self.decode_once(c, iterations);
+        if result.is_some() || iterations == 0 || c.mode != Mode::Ft4 {
+            return result;
+        }
+        let Drift::Reverted { offsets } = c.drift else {
+            return None;
+        };
+        if offsets.iter().all(|d| d.unsigned_abs() <= 16) {
+            return None;
+        }
+        self.load(c);
+        self.reweight_middle(offsets);
+        self.attempt(c.mode, iterations)
     }
 
     /// One attempt with a strict iteration budget and unmodified soft bits.
@@ -115,14 +137,40 @@ impl Decoder {
         self.attempt(c.mode, iterations)
     }
 
-    fn load(&mut self, c: &Candidate) {
+    pub(crate) fn load(&mut self, c: &Candidate) {
         for (value, &sample) in self.belief.iter_mut().zip(&c.soft) {
             *value = sample as i16;
         }
         self.feedback.fill(0);
     }
 
-    fn attempt(&mut self, _mode: Mode, iterations: u8) -> Option<Payload> {
+    fn reweight_middle(&mut self, [first, last]: [i8; 2]) {
+        // Interpolate signed offsets before taking the magnitude. Keep
+        // data within 0.25 tone, taper linearly, erase from 0.65 tone.
+        let step = i32::from(last) - i32::from(first);
+        let mut error = 28 * i32::from(first);
+        for pair in self.belief[58..116].as_chunks_mut::<2>().0 {
+            // 28 intervals × 64 units/tone; 0.65 × 1792 rounds to 1165.
+            let gain = (1165 - error.abs()).clamp(0, 717);
+            for value in pair {
+                *value = (i32::from(*value) * gain / 717) as i16;
+            }
+            error += step;
+        }
+    }
+
+    fn attempt(&mut self, mode: Mode, iterations: u8) -> Option<Payload> {
+        self.advance(mode, iterations).break_value().flatten()
+    }
+
+    // Continue means the beliefs still violate parity, so a worker can
+    // yield and resume without loading the candidate a second time.
+    pub(crate) fn advance(
+        &mut self,
+        mode: Mode,
+        iterations: u8,
+    ) -> core::ops::ControlFlow<Option<Payload>> {
+        use core::ops::ControlFlow::{Break, Continue};
         for pass in 0..=iterations {
             if self.valid() {
                 let mut word = 0u128;
@@ -132,15 +180,19 @@ impl Decoder {
                 }
                 let data = word >> 14;
                 if word == 0 || crc(data) != (word & 0x3fff) as u16 {
-                    return None;
+                    return Break(None);
                 }
-                return Some(Payload(data));
+                return Break(Some(Payload(if mode == Mode::Ft4 {
+                    data ^ WHITEN
+                } else {
+                    data
+                })));
             }
             if pass != iterations {
                 self.sweep();
             }
         }
-        None
+        Continue(())
     }
 
     fn valid(&self) -> bool {
@@ -193,3 +245,46 @@ fn rows() -> impl Iterator<Item = &'static [u8]> {
         .chain(long.as_chunks::<7>().0.iter().map(|r| r.as_slice()))
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resumed_sweeps_match_one_attempt() {
+        use core::ops::ControlFlow::{Break, Continue};
+        let payload = Payload::pack("CQ BG7NZL OL63").unwrap();
+        for mode in [Mode::Ft4, Mode::Ft8] {
+            let mut whole = Decoder::new();
+            whole.belief = payload
+                .codeword(mode)
+                .map(|b| if b == 0 { 80 } else { -80 });
+            // Enough erasures to require more than one four-sweep slice.
+            whole.belief[..65].fill(0);
+            let mut stepped = Decoder::new();
+            stepped.belief = whole.belief;
+            assert_eq!(whole.attempt(mode, 7), Some(payload));
+            assert_eq!(stepped.advance(mode, 4), Continue(()));
+            assert_eq!(stepped.advance(mode, 3), Break(Some(payload)));
+            assert_eq!(stepped.belief, whole.belief);
+            assert_eq!(stepped.feedback, whole.feedback);
+        }
+    }
+
+    #[test]
+    fn retry_weights_only_the_middle_group_and_preserves_signs() {
+        let mut d = Decoder::new();
+        for pair in d.belief.as_chunks_mut::<2>().0 {
+            *pair = [80, -80];
+        }
+        let original = d.belief;
+        // Crossing the restored line: the midpoint should keep full weight.
+        d.reweight_middle([-64, 64]);
+        assert_eq!(d.belief[..58], original[..58]);
+        assert_eq!(d.belief[116..], original[116..]);
+        assert_eq!(&d.belief[58..60], &[0, 0]);
+        assert_eq!(&d.belief[72..74], &[30, -30]);
+        assert_eq!(&d.belief[86..88], &[80, -80]);
+        assert_eq!(&d.belief[100..102], &[30, -30]);
+        assert_eq!(&d.belief[114..116], &[0, 0]);
+    }
+}

@@ -39,16 +39,20 @@ static QUANTIZED: [u8; 256] = {
     values
 };
 
-fn pair(a: i8, b: i8) -> u8 {
+pub(crate) fn pair(a: i8, b: i8) -> u8 {
     QUANTIZED[a as u8 as usize] | (QUANTIZED[b as u8 as usize] << 4)
 }
 
 static LEVELS: [i8; 16] = [-9, -6, -3, 0, 3, 6, 9, 12, 15, 17, 22, 28, 35, 43, 53, 62];
 
 #[inline(always)]
-fn unpack(packed: &[u8], bin: usize) -> i8 {
-    let nibble = (packed[bin / 2] >> (4 * (bin % 2))) & 15;
-    LEVELS[nibble as usize]
+pub(crate) fn nibble(packed: &[u8], bin: usize) -> usize {
+    usize::from((packed[bin / 2] >> (4 * (bin % 2))) & 15)
+}
+
+#[inline(always)]
+pub(crate) fn unpack(packed: &[u8], bin: usize) -> i8 {
+    LEVELS[nibble(packed, bin)]
 }
 
 // Handle unpaired endpoints once. The inner loop reads one packed byte
@@ -104,9 +108,13 @@ impl History {
         self.busy_hops != 0
     }
 
-    // Ring positions are independent of the 64-bit capture clock: FT8 needs 12 hops of lookback.
-    fn depth(_mode: Mode) -> usize {
-        HISTORY_BYTES / (BINS / 2)
+    // Ring positions are independent of the 64-bit capture clock. FT4 needs
+    // up to 14 hops of lookback for the early timing, FT8 only 12.
+    fn depth(mode: Mode) -> usize {
+        match mode {
+            Mode::Ft4 => HISTORY_BYTES / (Mode::Ft4.bins() / 2),
+            Mode::Ft8 => HISTORY_BYTES / (Mode::Ft8.bins() / 2),
+        }
     }
 
     #[inline(always)]
@@ -186,7 +194,12 @@ impl History {
         let pattern = cfg.mode.sync(block);
         let scale = cfg.mode.grid();
         let width = cfg.mode.labels().len() * scale;
-        let cap = 30;
+        // On retune, prevent a louder neighbor from outweighing the pattern.
+        let cap = if cfg.mode == Mode::Ft4 && block > 0 {
+            16
+        } else {
+            30
+        };
         let mut score = 0;
         let mut level = 0;
         let mut correction = 0.0;
@@ -248,7 +261,7 @@ impl History {
     }
 }
 
-fn tone(cfg: Config, j: usize) -> usize {
+pub(crate) fn tone(cfg: Config, j: usize) -> usize {
     if cfg.inverted {
         cfg.mode.labels().len() - 1 - j
     } else {
@@ -268,8 +281,27 @@ struct Track {
     lock_base: f32,
     initial: f32,
     sync_slope: f32, // secant through the first and last accepted sync centres
-    sync_span: u8, // baseline in symbols; zero means no observation
+    sync_span: u8,   // baseline in symbols; zero means no observation
+    retry: [i8; 2],
+    restore_contrast: i32,
     bits: [i8; 174],
+}
+
+// At 60 Hz/s prior error the offset grows from 0.55 to 4.42 tones
+// across the first FT4 data group. Spend more of the fixed 174-byte
+// workspace on late symbols, where the drift uncertainty is largest.
+fn strip(i: usize) -> (usize, usize) {
+    match i {
+        0..=7 => (i * 4, 4),
+        8..=14 => (32 + (i - 8) * 5, 5),
+        15..=21 => (67 + (i - 15) * 7, 7),
+        _ => (116 + (i - 22) * 8, 8),
+    }
+}
+
+// Pick the nearest half-tone grid, then retain one value per tone.
+fn strip_left(f: f32, bytes: usize) -> i32 {
+    (f * 2.0 + 0.5) as i32 - 2 * (bytes as i32 - 2)
 }
 
 impl Track {
@@ -284,6 +316,8 @@ impl Track {
         initial: 0.0,
         sync_slope: 0.0,
         sync_span: 0,
+        retry: [0; 2],
+        restore_contrast: 0,
         bits: [0; 174],
     };
 
@@ -300,18 +334,31 @@ impl Track {
         let pos = age % span;
         if pos == 0 {
             self.refine(cfg, history, block, age as f32);
+            if cfg.mode == Mode::Ft4 && block == 1 {
+                self.replay(cfg);
+            }
         } else if pos <= 29 {
             let index = block * 29 + pos - 1;
             let f = self.base + (age + sync - 1) as f32 * self.slope;
-            self.contrast += demap(
-                cfg,
-                f * cfg.mode.grid() as f32,
-                cfg.mode.grid(),
-                index,
-                &mut self.bits,
-                |k| row[k],
-                row.len(),
-            );
+            if cfg.mode == Mode::Ft4 && block == 0 {
+                let (start, bytes) = strip(index);
+                let left = strip_left(f, bytes);
+                for j in 0..bytes {
+                    let k = left + 4 * j as i32;
+                    let get = |i: i32| row.get(i as usize).copied().unwrap_or(-9);
+                    self.bits[start + j] = pair(get(k), get(k + 2)) as i8;
+                }
+            } else {
+                self.contrast += demap(
+                    cfg,
+                    f * cfg.mode.grid() as f32,
+                    cfg.mode.grid(),
+                    index,
+                    &mut self.bits,
+                    |k| row[k],
+                    row.len(),
+                );
+            }
             if cfg.mode == Mode::Ft8 && index + 1 == FT8_CHECK_SYMBOLS && history.recently_crowded()
             {
                 self.check_ft8_data();
@@ -338,15 +385,38 @@ impl Track {
     }
 
     fn refine(&mut self, cfg: Config, history: &History, block: usize, distance: f32) {
+        let ft4 = cfg.mode == Mode::Ft4;
         let sync = cfg.mode.sync(block).len();
         let threshold = 3 * sync as i32;
-        let evaluate = |at, slope| history.measure(0, cfg, block, at, slope);
+        let evaluate = |at, slope| {
+            let mut peak = history.measure(0, cfg, block, at, slope);
+            if ft4 {
+                // Discount jumps to a different station. Allow ~4 dB of fading.
+                peak.score -= 2 * ((peak.level - i32::from(self.level)).abs() - 5).max(0);
+            }
+            peak
+        };
+        let sampled = (self.base, self.slope);
         let predicted = self.base + distance * self.slope;
         let mut best = evaluate(predicted, self.slope);
         let mut best_slope = self.slope;
+        let changed = self.slope != self.initial;
+        if ft4 && block == 2 && changed {
+            // The original line may now be far outside the local search.
+            let prior = evaluate(self.lock_base + distance * self.initial, self.initial);
+            if prior.score > best.score {
+                self.restore(sampled);
+                if prior.score > threshold {
+                    self.rank += 2 * prior.score as i16;
+                }
+                return;
+            }
+        }
+        // At 60 Hz/s error the second FT4 sync is displaced by 4.56 tones.
         let scale = cfg.mode.grid() as i32;
         let bin_step = cfg.mode.bin_step();
-        let radius = scale;
+        let radius = if ft4 && block == 1 { 5 * scale } else { scale };
+        let mut shifted = false;
         for offset in -radius..=radius {
             if offset == 0 {
                 continue;
@@ -359,6 +429,7 @@ impl Track {
             if peak.score > best.score {
                 best = peak;
                 best_slope = trial;
+                shifted = true;
             }
         }
         if best.score <= threshold {
@@ -366,14 +437,29 @@ impl Track {
         }
         self.rank += best.score as i16 * 2;
         let residual = best.base - predicted;
-        if residual.abs() < 0.45 {
+        if ft4 && block == 2 && shifted {
+            // A resolved displacement at sync 3 measures the more recent
+            // segment. Pivot about the centre of sync 2, keeping the
+            // original frequency lock for reporting the frame start.
+            let interval = distance * 0.5;
+            let delta = residual / interval;
+            self.slope += delta;
+            self.base -= (interval + 1.5) * delta;
+        } else if ft4 && !changed && !shifted {
+            // Keep the predicted slope. Apply the sub-bin correction at the
+            // next data group's midpoint (18 symbols after sync start) as
+            // a frequency offset, not as a new drift observation.
+            self.base += residual * (0.4 + 0.25 * (distance + 18.0) / distance);
+        } else if residual.abs() < 0.45 {
             self.base += residual * 0.4;
             self.slope += residual * 0.25 / distance;
         } else {
             self.slope += residual / distance;
             self.base -= (sync - 1) as f32 * 0.5 * residual / distance;
         }
-        if self.slope != self.initial {
+        if ft4 && changed && self.slope == self.initial {
+            self.restore(sampled);
+        } else if self.slope != self.initial {
             // measure() returns an intercept at the first sync symbol.
             // Compare the centres using the slopes used to sample each
             // peak, before any gain, offset or pivot in the tracking loop.
@@ -384,6 +470,25 @@ impl Track {
         }
     }
 
+    fn restore(&mut self, (base, slope): (f32, f32)) {
+        // Group 2 cannot be replayed. Compare the line actually sampled
+        // with the recovered line at each symbol, in tone spacings.
+        let offset = base - self.lock_base;
+        let rate = slope - self.initial;
+        // Symbols 38..66 relative to sync 1's first symbol (1). Keep the
+        // original soft bits: a real drift reversal can follow both lines.
+        self.retry = [37., 65.].map(|t| ((offset + t * rate) * 64.) as i8);
+        self.base = self.lock_base;
+        self.slope = self.initial;
+        self.sync_span = 0;
+        self.sync_slope = 0.0;
+        self.bits.copy_within(116..174, 0);
+        self.contrast += self.restore_contrast;
+    }
+
+    // The later timing has only 57 complete data symbols. Combine those
+    // when normalized correlation 2<a,b>/(|a|²+|b|²) exceeds 0.4, leaving
+    // the last symbol from the completed track and adding no latency.
     fn combine_ft8(&mut self, soft: &mut [i8; 174]) {
         let common = 57 * 3;
         let mut energy = 0;
@@ -400,6 +505,35 @@ impl Track {
             self.rank = 0;
         }
     }
+
+    fn replay(&mut self, cfg: Config) {
+        let mut backup = [0; 58];
+        let mut prior_contrast = 0;
+        // Each strip begins beyond the soft bits already written. Copy it
+        // before demapping so even the first in-place write is safe.
+        for i in 0..29 {
+            let (start, bytes) = strip(i);
+            let mut strip = [0; 8];
+            for (dst, &src) in strip.iter_mut().zip(&self.bits[start..start + bytes]) {
+                *dst = src as u8;
+            }
+            let t = (4 + i) as f32;
+            let prior = self.lock_base + t * self.initial;
+            let left = strip_left(prior, bytes) as f32 * 0.5;
+            let read = |at: f32, dst: &mut [i8]| {
+                demap(cfg, at - left, 1, i, dst, |k| unpack(&strip, k), bytes * 2)
+            };
+            self.contrast += read(self.base + t * self.slope, &mut self.bits);
+            if self.slope != self.initial {
+                prior_contrast += read(prior, &mut backup);
+            }
+        }
+        if self.slope != self.initial {
+            // Only now is the last strip consumed. Group 3 is free until sync 3.
+            self.bits[116..].copy_from_slice(&backup);
+            self.restore_contrast = prior_contrast - self.contrast;
+        }
+    }
 }
 
 fn tones_per_symbol(cfg: Config) -> f32 {
@@ -412,7 +546,7 @@ fn reliability(diff: i32) -> i8 {
     ((diff + ((diff >> 31) & 3)) >> 2).clamp(-100, 100) as i8
 }
 
-fn demap(
+pub(crate) fn demap(
     cfg: Config,
     at: f32,
     scale: usize,
@@ -447,8 +581,12 @@ fn demap(
 // Log power in 1/64 octaves. Use nominal Tukey noise bandwidths
 // (11/9 tones for FT8, ~1.12 for FT4) and the 1.6 dB median correction.
 // FT4's optional Hann window makes this estimate about 1 dB conservative.
-fn estimate_snr(contrast: i32) -> i8 {
-    (contrast as f32 * 3.0103 / (64 * 58) as f32 - 26.75) as i8
+fn estimate_snr(mode: Mode, contrast: i32) -> i8 {
+    let (count, correction) = match mode {
+        Mode::Ft8 => (58, 26.75),
+        Mode::Ft4 => (87, 21.9),
+    };
+    (contrast as f32 * 3.0103 / (64 * count) as f32 - correction) as i8
 }
 
 /// Fixed-capacity, continuous stream. Construct statically on small targets.
@@ -529,7 +667,7 @@ impl Receiver {
         let crowded = self.history.crowded();
         // Both patterns cover 12 hops. FT4 waits one more hop to score
         // the adjacent timings; its narrower rows leave 19 slots in history.
-        let delay = 0;
+        let delay = usize::from(mode == Mode::Ft4);
         let span = (mode.hops() * (sync - 1)) as u64;
         if tick < span + delay as u64 {
             return;
@@ -550,17 +688,26 @@ impl Receiver {
             let rank = core::mem::take(&mut t.rank);
             // A busy FT8 passband biases the row floor upward. Require a
             // higher track score in place of the two-octave power cut.
-            let min_rank = if crowded { 150 } else { 100 };
+            let min_rank = if mode == Mode::Ft4 || crowded {
+                150
+            } else {
+                100
+            };
             let symbols = t.bits.len() / mode.bits_per_symbol();
             if rank < min_rank || (!crowded && t.contrast < symbols as i32 * 16 * 8) {
                 continue;
             }
-            let start = t.epoch as i64 - (mode.hops() * (sync - 1)) as i64;
+            let ramp = usize::from(mode == Mode::Ft4);
+            let start = t.epoch as i64 - (mode.hops() * (sync - 1 + ramp)) as i64;
             let spacing = mode.spacing_hz();
             let origin = mode.first_bin() as f32 * mode.bin_step();
             // Correct the first sync's measured midpoint for the ramp and
             // half the sync span, rather than extrapolating across the frame.
-            let start_tone = t.base;
+            let start_tone = if mode == Mode::Ft4 {
+                t.lock_base + 1.5 * t.initial - 2.5 * t.slope
+            } else {
+                t.base
+            };
             let mut candidate = Candidate {
                 mode,
                 capture: cfg.capture,
@@ -572,9 +719,11 @@ impl Receiver {
                 } else {
                     t.slope * spacing * spacing
                 },
-                drift: if t.sync_span != 0 {
+                drift: if t.retry != [0; 2] {
+                    Drift::Reverted { offsets: t.retry }
+                } else if t.sync_span != 0 {
                     // Secant of a quadratic = instantaneous rate at midpoint.
-                    let twice = sync + usize::from(t.sync_span);
+                    let twice = 2 * ramp + sync + usize::from(t.sync_span);
                     Drift::Measured {
                         hz_s: t.sync_slope * spacing * spacing,
                         ref_ms: twice as u16 * (mode.symbol_ms() / 2) as u16,
@@ -582,7 +731,7 @@ impl Receiver {
                 } else {
                     Drift::Predicted
                 },
-                snr_db: estimate_snr(t.contrast),
+                snr_db: estimate_snr(mode, t.contrast),
                 soft: t.bits,
             };
             if mode == Mode::Ft8 {
@@ -602,7 +751,10 @@ impl Receiver {
         }
 
         let slope = tones_per_symbol(cfg);
-        let (min_power, threshold) = (4, 43);
+        let (min_power, threshold) = match mode {
+            Mode::Ft4 => (6, 37),
+            Mode::Ft8 => (4, 43),
+        };
         let epoch = tick - delay as u64;
         let strengths = &mut self.audio.scratch()[..row.len()];
         self.history.prefilter(delay, cfg, slope, strengths);
@@ -615,6 +767,14 @@ impl Receiver {
             let mut p = self.history.measure(delay, cfg, 0, base, slope);
             if p.score < threshold {
                 continue;
+            }
+            if mode == Mode::Ft4 && epoch > span {
+                let left = self.history.measure(2, cfg, 0, base, slope);
+                let right = self.history.measure(0, cfg, 0, base, slope);
+                p.score = (left.score + 2 * p.score + right.score) / 4;
+                if p.score < threshold {
+                    continue;
+                }
             }
             admit(&mut self.tracks, mode, epoch, p, slope, crowded);
         }
@@ -678,6 +838,8 @@ fn admit(tracks: &mut [Track; TRACKS], mode: Mode, epoch: u64, p: Peak, slope: f
         slot.initial = slope;
         slot.sync_slope = 0.0;
         slot.sync_span = 0;
+        slot.retry = [0; 2];
+        slot.restore_contrast = 0;
     }
 }
 
@@ -685,6 +847,8 @@ fn admit(tracks: &mut [Track; TRACKS], mode: Mode, epoch: u64, p: Peak, slope: f
 mod tests {
     use super::*;
     use crate::SampleRate;
+
+    const CFG: Config = Config::new(Mode::Ft4, SampleRate::Hz12000);
 
     #[test]
     fn soft_bits_keep_signed_rounding_and_saturation() {
@@ -709,7 +873,7 @@ mod tests {
 
     #[test]
     fn history_wrap_preserves_every_available_delay() {
-        for mode in [Mode::Ft8] {
+        for mode in [Mode::Ft4, Mode::Ft8] {
             let mut history = History::new();
             let depth = HISTORY_BYTES / (mode.bins() / 2);
             for tick in 0..depth * 3 {
@@ -726,7 +890,7 @@ mod tests {
 
     #[test]
     fn crowded_ft8_requires_persistent_distributed_energy() {
-        let ft8 = Config::new(Mode::Ft8, SampleRate::Hz24000);
+        let ft8 = Config::new(Mode::Ft8, SampleRate::Hz12000);
         let mut rx = Receiver::new(ft8);
         let mut row = [0; BINS];
         row[..24].fill(32);
@@ -746,16 +910,18 @@ mod tests {
         }
         assert!(!rx.history.crowded());
         assert!(rx.history.recently_crowded());
-        rx.reset(ft8);
+        rx.reset(CFG);
+        rx.history.insert(Mode::Ft4, &row[..288]);
         assert!(!rx.history.recently_crowded());
         assert!(!rx.history.crowded());
+        rx.reset(ft8);
         rx.history.insert(Mode::Ft8, &row);
         assert!(!rx.history.crowded());
     }
 
     #[test]
     fn ft8_tail_guard_expires_before_the_next_slot() {
-        let mut rx = Receiver::new(Config::new(Mode::Ft8, SampleRate::Hz24000));
+        let mut rx = Receiver::new(Config::new(Mode::Ft8, SampleRate::Hz12000));
         rx.tracks[0] = Track {
             rank: FT8_TAIL,
             epoch: 12,
@@ -808,5 +974,82 @@ mod tests {
         admit(&mut ghost, Mode::Ft8, 92, repeat, 0.125, true);
         assert_eq!(ghost[0].epoch, 92);
         assert_eq!(ghost[1].rank, 0);
+    }
+
+    fn sync(block: usize, offset_bins: usize, predicted: i8, shifted: i8) -> History {
+        let mut h = History::new();
+        for i in 0..=12 {
+            let mut row = [-9; 288];
+            if i % 4 == 0 {
+                let k = 100 + 2 * Mode::Ft4.sync(block)[i / 4] as usize;
+                row[k] = predicted;
+                row[k + offset_bins] = shifted;
+            }
+            h.insert(Mode::Ft4, &row);
+        }
+        h
+    }
+
+    fn track() -> Track {
+        let mut t = Track {
+            base: 50.0,
+            lock_base: 50.0,
+            level: 15,
+            ..Track::EMPTY
+        };
+        let mut row = [-9; 288];
+        row[100] = 20;
+        let empty = History::new();
+        for i in 1..=29 {
+            t.advance(4 * i, CFG, &empty, &row);
+        }
+        t
+    }
+
+    #[test]
+    fn marginal_sync_win_keeps_prediction() {
+        // Four tones gain 3 points each, below the 18-point jump penalty.
+        let mut t = track();
+        t.refine(CFG, &sync(1, 8, 12, 15), 1, 33.);
+        assert_eq!(t.slope, t.initial);
+    }
+
+    #[test]
+    fn late_offset_pivots_about_second_sync() {
+        let mut t = track();
+        t.refine(CFG, &sync(1, 8, 15, -9), 1, 33.);
+        t.replay(CFG);
+        t.refine(CFG, &sync(2, 1, -9, 15), 2, 66.);
+        assert!((t.base + 34.5 * t.slope - 50.).abs() < 0.001);
+        assert!((33. * t.slope - 0.5).abs() < 0.02);
+        assert_eq!(t.sync_span, 66);
+        assert!((66. * t.sync_slope - 0.5).abs() < 0.03);
+    }
+
+    #[test]
+    fn third_sync_restores_group_one_and_marks_group_two_for_retry() {
+        let mut t = track();
+        let mut reference = t;
+        reference.replay(CFG);
+        t.refine(CFG, &sync(1, 8, -9, 15), 1, 33.);
+        assert_ne!(t.slope, t.initial);
+        assert_eq!(t.sync_span, 33);
+        t.replay(CFG);
+        assert_ne!(t.bits[..58], reference.bits[..58]);
+        assert_ne!(t.contrast, reference.contrast);
+        t.bits[58..116].fill(7);
+        t.contrast += 123;
+        let mut confirmed = t;
+        confirmed.refine(CFG, &sync(2, 16, -9, 15), 2, 66.);
+        assert_ne!(confirmed.slope, t.initial);
+        assert_eq!(confirmed.bits, t.bits);
+        t.refine(CFG, &sync(2, 16, 15, -9), 2, 66.);
+        assert_eq!(t.slope, t.initial);
+        assert_eq!(t.base, t.lock_base);
+        assert_eq!(t.bits[..58], reference.bits[..58]);
+        assert_eq!(t.sync_span, 0);
+        assert_eq!(t.bits[58..116], [7; 58]);
+        assert_eq!(t.retry, [127; 2]);
+        assert_eq!(t.contrast, reference.contrast + 123);
     }
 }
