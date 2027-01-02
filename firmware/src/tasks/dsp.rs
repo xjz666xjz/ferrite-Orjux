@@ -822,6 +822,12 @@ pub async fn task() {
                 if capturing {
                     audio::capture_stop();
                 }
+                let which = match job {
+                    ferrite_core::pocsagtx::Job::Picture(_) => 0u8,
+                    ferrite_core::pocsagtx::Job::Mdc { .. } => 1,
+                    ferrite_core::pocsagtx::Job::Tail => 2,
+                    ferrite_core::pocsagtx::Job::Page { .. } => 3,
+                };
                 let whole = match job {
                     ferrite_core::pocsagtx::Job::Picture(send) => play_sstv(send).await,
                     // Orjux (Dec 22 2026): POCSAG pages no longer take this DAC path — the Radio task sends them
@@ -846,11 +852,11 @@ pub async fn task() {
                 // Orjux beta22: only the job's own completion flag. Signalling all three left a stale MDC_DONE
                 // after every custom tail or SSTV picture, so the next MDC PTT-ID did not wait for its playback:
                 // it restored the voice filters at once and the following calls never waited at all.
-                match job {
-                    ferrite_core::pocsagtx::Job::Picture(_) => SSTV_DONE.signal(whole),
-                    ferrite_core::pocsagtx::Job::Mdc { .. } => MDC_DONE.signal(whole),
-                    ferrite_core::pocsagtx::Job::Tail => TAIL_DONE.signal(whole),
-                    ferrite_core::pocsagtx::Job::Page { .. } => {}
+                match which {
+                    0 => SSTV_DONE.signal(whole),
+                    1 => MDC_DONE.signal(whole),
+                    2 => TAIL_DONE.signal(whole),
+                    _ => {}
                 }
                 crate::chan::TERM_WAKE.signal(());
             }
