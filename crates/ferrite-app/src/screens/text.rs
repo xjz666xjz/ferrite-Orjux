@@ -117,16 +117,16 @@ impl TextFor {
     pub(crate) fn current(self, app: &App, store: &impl ChannelStore) -> Buf<40> {
         let s = &app.slots[app.active as usize];
         match self {
-            TextFor::ChannelName => s.ch.map_or(Buf::new(), |c| Buf::from(c.name())),
-            TextFor::Channel(n) => store.get(n).map_or(Buf::new(), |c| Buf::from(c.name())),
+            TextFor::ChannelName => s.ch.map_or(Buf::new(), |c| name_buf(c.name())),
+            TextFor::Channel(n) => store.get(n).map_or(Buf::new(), |c| name_buf(c.name())),
             TextFor::SaveName => app.text,
-            TextFor::Zone(z) => store.zone_name(z).map_or(Buf::new(), |b| Buf::from(b.as_bytes())),
+            TextFor::Zone(z) => store.zone_name(z).map_or(Buf::new(), |b| name_buf(b.as_bytes())),
             TextFor::NewZone => Buf::new(),
-            TextFor::Preset(i) => store.data().preset(i).map_or(Buf::new(), |p| Buf::from(p.name.as_bytes())),
+            TextFor::Preset(i) => store.data().preset(i).map_or(Buf::new(), |p| name_buf(p.name.as_bytes())),
             TextFor::Callsign => Buf::from(app.set.callsign.as_bytes()),
             TextFor::LedPattern => Buf::from(app.set.led_pattern()),
             TextFor::PowerOn => Buf::from(app.set.pon_text.as_bytes()),
-            TextFor::DtmfName(i) => Buf::from(store.data().dtmf_name(i).as_bytes()),
+            TextFor::DtmfName(i) => name_buf(store.data().dtmf_name(i).as_bytes()),
             TextFor::GridFixed if app.set.fixed_on => Buf::from(&super::lists::grid(app.set.fixed)),
             TextFor::GridFt8 => Buf::from(app.set.ft8_grid.as_bytes()),
             TextFor::GridFixed | TextFor::GridWaypoint | TextFor::Clock => Buf::new(),
@@ -142,7 +142,7 @@ impl TextFor {
             TextFor::AprsPath => Buf::from(app.aprs_custom_path()),
             TextFor::ReplyTo => Buf::from(app.aprs_cfg().reply_to_text()),
             TextFor::ContactCall => Buf::from(app.contact_call.as_bytes()),
-            TextFor::ContactName => store.data().contact_of(app.contact_call.as_bytes()).map_or(Buf::new(), |c| Buf::from(c.name.as_bytes())),
+            TextFor::ContactName => store.data().contact_of(app.contact_call.as_bytes()).map_or(Buf::new(), |c| name_buf(c.name.as_bytes())),
         }
     }
 
@@ -177,6 +177,16 @@ impl TextFor {
             (t.len(), self.max())
         }
     }
+}
+
+/// 编辑已有名字时去掉末尾的空格补齐：原厂/旧记录常把 16 字节名字框用空格填满，
+/// 若整段带入输入缓冲，看起来名字没满，但再输任何字都因 16 字节超长而塞不进去（按 OK 无反应）。
+fn name_buf(s: &[u8]) -> Buf<40> {
+    let mut s = s;
+    while let Some((&b' ', rest)) = s.split_last() {
+        s = rest;
+    }
+    Buf::from(s)
 }
 
 /// Multi-tap: what each key types in each mode (KEY-12). Mode 2 (digits) types the digit itself.
