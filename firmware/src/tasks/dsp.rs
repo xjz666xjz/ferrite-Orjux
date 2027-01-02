@@ -1024,7 +1024,7 @@ async fn play_tail() {
 }
 
 /// Orjux beta22: drop a half-read MDC frame (before every new capture, and on the command that switches it).
-#[inline(never)]
+#[inline(always)]
 fn mdc_reset() {
     MDC_RX.lock(|c| c.set(None));
 }
