@@ -51,7 +51,7 @@ sha256sum -c SHA256SUMS.txt
 
 除了本仓库开源的 F403A 版本，ORJUX 还提供 **F437 扩容版**固件，面向将主控替换为 **AT32F437VMT7**（LQFP100，pin-to-pin 兼容原 AT32F403A）的 RT-950 Pro / 宾特 BT9000。F437 版拥有更大的片内 Flash（应用分区约 1.74 MB），界面与功能随主线同步更新。该版本不开源，不单独设立仓库，随全端压缩包一并发布。位于压缩包内 `orjuxboot/固件/` 文件夹，写频器需在顶部切换为 4+16。
 
-当前全端预览包内为 `OrjuxFerrite-0.9.19-beta49-orjuxboot4.orjBT`：完整保留 `esftx 0.1.2`、FT8/FT4 接收、FT4 发射、监测解码、VT100 终端、卫星过境预测、SSTV、ACARS、POCSAG 等功能，不删减功能；刷新缓冲、字形缓存与屏幕缓存均按 F437 硬件放大。
+当前全端预览包内为 `OrjuxFerrite-0.9.19-beta50-orjuxboot4.orjBT`：完整保留 `esftx 0.1.2`、FT8/FT4 接收、FT4 发射、监测解码、VT100 终端、卫星过境预测、SSTV、ACARS、POCSAG 等功能，不删减功能；刷新缓冲、字形缓存与屏幕缓存均按 F437 硬件放大。F437 通过 OrjuxBoot 只更新 MCU 镜像、不重写外置 SPI 部件，因此固件按 magic/格式/长度/CRC 校验部件并兼容旧 build 的部件头，不再因 build 变化导致字库不加载或白屏。
 
 > **注意：F437 扩容版与 F403A 原版固件不能混刷。** 没有更换主控的机器请使用 F403A 固件包。
 
