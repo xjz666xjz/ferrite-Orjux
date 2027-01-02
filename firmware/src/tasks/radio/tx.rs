@@ -371,6 +371,32 @@ impl Radio {
         }
     }
 
+    /// Orjux beta22: put the keyed chip on the data audio chain (flat filters, data MIC gain / PRE_STOCK).
+    #[inline(never)]
+    fn data_chain_key(&mut self, n: u8) -> Option<(radio_chip::TestRegs, u16)> {
+        if self.tx.am {
+            return None;
+        }
+        let mut c = self.chip(n);
+        let r2c = c.read(0x2C);
+        let w = radio_chip::tx_test_filters(&mut c, ferrite_core::txfilters::Filters::Data);
+        let r7d = c.read(bk4829::reg::MIC);
+        c.write(bk4829::reg::MIC, (r7d & !0x3F) | ferrite_core::vox::MIC_DATA as u16);
+        c.write(0x2C, (r2c & !0x3F) | ferrite_core::vox::PRE_STOCK as u16);
+        Some((w, r2c))
+    }
+
+    /// Put back what [`Self::data_chain_key`] saved.
+    #[inline(never)]
+    fn data_chain_done(&mut self, n: u8, was: Option<(radio_chip::TestRegs, u16)>) {
+        if let Some((w, r2c)) = was {
+            let mut c = self.chip(n);
+            radio_chip::tx_test_restore(&mut c, &w);
+            let cur2c = c.read(0x2C);
+            c.write(0x2C, (cur2c & !0x3F) | (r2c & 0x3F));
+        }
+    }
+
     /// MDC-1: one Motorola MDC1200 PTT-ID packet on the keyed radio, 1200 baud FFSK (1200 Hz = 0, 1800 Hz = 1).
     /// beta18: software modulation — the DSP task plays the whole 26-byte frame out of DAC1 (preamble, five sync
     /// bytes, the CRC-checked payload), the TX audio on the data chain's flat filters while it plays.
@@ -382,17 +408,7 @@ impl Radio {
         let id = self.tx.mdc.1;
         // beta22：MDC 走完整的数据音频链（平直滤波、关 MIC AGC/ALC、数据 MIC_DATA、PRE_STOCK），与 APRS/尾音
         // 完全一致；只换滤波而用语音键的 MIC 增益时，弱麦克风档位发出去频偏不够、强档位又过冲，对方解不出。
-        let was = if self.tx.am {
-            None
-        } else {
-            let mut c = self.chip(n);
-            let r2c = c.read(0x2C);
-            let w = radio_chip::tx_test_filters(&mut c, ferrite_core::txfilters::Filters::Data);
-            let r7d = c.read(bk4829::reg::MIC);
-            c.write(bk4829::reg::MIC, (r7d & !0x3F) | ferrite_core::vox::MIC_DATA as u16);
-            c.write(0x2C, (r2c & !0x3F) | ferrite_core::vox::PRE_STOCK as u16);
-            Some((w, r2c))
-        };
+        let was = self.data_chain_key(n);
         // beta22：先清掉可能残留的完成标志（自定义尾音/SSTV 的旧广播），否则这里立刻返回、不等 DAC 播完。
         let _ = crate::tasks::dsp::MDC_DONE.try_take();
         crate::tasks::dsp::SSTV_TX.signal(ferrite_core::pocsagtx::Job::Mdc { op, id });
@@ -406,12 +422,7 @@ impl Radio {
             }
             embassy_time::Timer::after_millis(5).await;
         }
-        if let Some((w, r2c)) = was {
-            let mut c = self.chip(n);
-            radio_chip::tx_test_restore(&mut c, &w);
-            let cur2c = c.read(0x2C);
-            c.write(0x2C, (cur2c & !0x3F) | (r2c & 0x3F));
-        }
+        self.data_chain_done(n, was);
         log(b"mdc ptt-id op ", op as u32);
     }
 
@@ -721,17 +732,7 @@ impl Radio {
         }
         // 数据音频链：平直滤波、关 MIC AGC / ALC、清 TX mute；REG_7D[5:0] 用数据键的 MIC_DATA，REG_2C[5:0] 回 PRE_STOCK。
         // AM 模式芯片调制器是关的（DAC1 的话筒线直通 AM 包络），不动芯片寄存器。
-        let was = if self.tx.am {
-            None
-        } else {
-            let mut c = self.chip(n);
-            let r2c = c.read(0x2C);
-            let w = radio_chip::tx_test_filters(&mut c, ferrite_core::txfilters::Filters::Data);
-            let r7d = c.read(bk4829::reg::MIC);
-            c.write(bk4829::reg::MIC, (r7d & !0x3F) | ferrite_core::vox::MIC_DATA as u16);
-            c.write(0x2C, (r2c & !0x3F) | ferrite_core::vox::PRE_STOCK as u16);
-            Some((w, r2c))
-        };
+        let was = self.data_chain_key(n);
         if heard {
             speaker(true);
         }
@@ -749,12 +750,7 @@ impl Radio {
             }
             Timer::after_millis(5).await;
         }
-        if let Some((w, r2c)) = was {
-            let mut c = self.chip(n);
-            radio_chip::tx_test_restore(&mut c, &w);
-            let cur2c = c.read(0x2C);
-            c.write(0x2C, (cur2c & !0x3F) | (r2c & 0x3F));
-        }
+        self.data_chain_done(n, was);
         if heard {
             // 等 DAC 停稳再关功放，和 play_keyed 一样，避免高音量下的咔哒声。
             Timer::after_millis(20).await;
