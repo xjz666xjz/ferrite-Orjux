@@ -373,7 +373,7 @@ pub const ALL: [Dest; 78] = {
 /// MENU 0 paths that open a screen or a third-level list (manual Appendix A). Every other path
 /// is a plain value, edited in its group's list.
 
-pub const MENU0: [(&[u8], Dest); 67] = [    (&[1, 6], Dest::Zones), // 信道扫描：选区域，SIDE2 扫该区域已存信道
+pub const MENU0: [(&[u8], Dest); 68] = [    (&[1, 6], Dest::Zones), // 信道扫描：选区域，SIDE2 扫该区域已存信道
     (&[1, 7], Dest::Sub(1, 6)), // 高级 (the row after it)
 
     (&[1, 4], Dest::RangePresets),
@@ -393,8 +393,9 @@ pub const MENU0: [(&[u8], Dest); 67] = [    (&[1, 6], Dest::Zones), // 信道扫
     (&[3, 6], Dest::Satellites), // SAT-1
     (&[3, 7], Dest::Sstv), // SSTV-1
     (&[3, 8], Dest::Acars), // ACARS-1
-    (&[4, 6], Dest::Ft8),
-    (&[4, 8], Dest::Fox),
+    (&[4, 7], Dest::Ft8),
+    (&[4, 8], Dest::Pager),
+    (&[4, 9], Dest::Fox),
     (&[4, 1], Dest::EventLog),
     (&[4, 2], Dest::Sub(4, 2)),
     (&[4, 2, 1], Dest::Pages), // DEC-22
@@ -445,10 +446,6 @@ pub const MENU0: [(&[u8], Dest); 67] = [    (&[1, 6], Dest::Zones), // 信道扫
 
 /// The screen at a MENU 0 path, if the path opens one.
 pub fn menu0(path: &[u8]) -> Option<Dest> {
-    // 工具第 10 行：BB 机实验。它不在旧的 MENU0 表里，但行号/快捷路径照常工作。
-    if path == [3, 10] {
-        return Some(Dest::Pager);
-    }
     MENU0.iter().find(|(p, _)| *p == path).map(|&(_, d)| d)
 }
 

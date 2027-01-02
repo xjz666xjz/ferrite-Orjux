@@ -110,7 +110,7 @@ const G4: [Entry; 9] = [
     Entry(concat!("天气警报|On|", txtc!("SAME and your location codes."))),
     Entry(concat!("CW 解码|关|", txtc!("A repeater's Morse ID, on the slot's card. Uses more battery."))),
     Entry(concat!("FT8||", txtc!("FT8 monitor (PoC)."))),
-    // 工具页原来的 BB 机实验，挪进解码组第 7 行（工具第 10 行让给监测解码）。
+    // 第 8 行：BB 机实验（第 7 行 FT8，第 9 行寻狐测向）。
     Entry(concat!("BB 机实验|收发|", txtc!("POCSAG: frequency, speed, capcode and pages heard."))),
     Entry("寻狐测向|RSSI|"),
 ];
@@ -1856,14 +1856,6 @@ pub(crate) fn open_path(app: &mut App, p: &[u8], name: &str, ok: bool) {
     // 0 3 9「解码与警报」：八格一级菜单把 0 4 那组收进来的门，打开它自己的组屏。
     if p == [3, 9] {
         return app.open(crate::screens::nav::Dest::Group(4));
-    }
-    // 解码与警报第 8 行：寻狐测向。
-    if p == [4, 8] {
-        return app.open(crate::screens::nav::Dest::Fox);
-    }
-    // 解码与警报第 7 行：BB 机实验页。
-    if p == [4, 7] {
-        return app.open(crate::screens::nav::Dest::Pager);
     }
     // Orjux（12-18）：MDC ID 的 OK 打开四位十六进制的直接输入页（一个个 ± 太慢）。
     if p == [8, 10, 5] && ok {
