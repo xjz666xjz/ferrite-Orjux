@@ -168,6 +168,12 @@ const APRS_F_HI: usize = APRS_RETRIES + 1;
 /// APRS-24.2: SmartBeaconing's preset, then the Custom values (a record without them: Walking, its values).
 const APRS_SB: usize = APRS_F_HI + 1;
 const APRS_PAYLOAD: usize = APRS_SB + 1 + ferrite_app::aprs::SB_N;
+/// APRS-63: voice frequency, repeater offset and CTCSS tone announced in the comment (0.9.19-beta22).
+/// They follow the SmartBeaconing block: u32 Hz, i16 10 kHz units, u16 0.1 Hz. An older record is shorter
+/// and reads them as none.
+const APRS_VOICE: usize = APRS_PAYLOAD;
+const APRS_VOICE_LEN: usize = 8;
+const APRS_RECORD: usize = APRS_VOICE + APRS_VOICE_LEN;
 const APRS_COPIES: [u32; 2] = [APRS.start, APRS.start + SECTOR];
 const _: () = assert!(APRS.end - APRS.start >= 2 * SECTOR);
 /// APRS-32: the stored messages [`FlashStore::message_heard`] looks through, newest first.
@@ -432,7 +438,7 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
         let t = [self.events.newest_time(&self.f), self.msgs.newest_time(&self.f), self.heard.newest_time(&self.f)].into_iter().flatten().max();
         self.time0.set(t.map_or(TIME0, |t| t.saturating_add(1)).max(TIME0));
         self.boot0.set(self.time0.get());
-        if let Some(c) = settings::latest_of(&self.f, APRS_COPIES, APRS_PAYLOAD)? {
+        if let Some(c) = settings::latest_of(&self.f, APRS_COPIES, APRS_RECORD)? {
             let mut b = [0u8; 4];
             self.f.raw_read(c.at, &mut b)?;
 
@@ -467,6 +473,17 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
                 if AprsCfg::sb_ok(&x[1..]) {
                     cfg.sb.copy_from_slice(&x[1..]);
                 }
+            }
+            if c.len as usize >= APRS_RECORD {
+                // APRS-63: voice frequency, offset and tone (a record without them: none, as before)
+                let mut x = [0u8; APRS_VOICE_LEN];
+                self.f.raw_read(c.at + APRS_VOICE as u32, &mut x)?;
+                let hz = u32::from_le_bytes([x[0], x[1], x[2], x[3]]);
+                cfg.freq_hz = if (1_800_000..=1_300_000_000).contains(&hz) && hz % 10 == 0 { hz } else { 0 };
+                let off = i16::from_le_bytes([x[4], x[5]]);
+                cfg.offset_10k = if ferrite_app::aprs::OFFSETS.iter().any(|&(v, _)| v == off) { off } else { 0 };
+                let tone = u16::from_le_bytes([x[6], x[7]]);
+                cfg.tone_dhz = if ferrite_app::aprs::TONES.contains(&tone) { tone } else { 0 };
             }
             if c.len as usize > APRS_F_HI {
                 // APRS-15.4: 70 cm's top byte; a frequency that doesn't check reads as the region's
@@ -2121,7 +2138,7 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
 
     /// Writes the APRS record: the settings from RAM, the quick messages as stored, quick message `q` changed.
     async fn aprs_save(&self, q: Option<(u8, Option<Buf<67>>)>) -> Result {
-        let mut p = [0xFFu8; APRS_PAYLOAD];
+        let mut p = [0xFFu8; APRS_RECORD];
         let c = self.aprs.get();
 
         p[..2].copy_from_slice(&(((c.f5k + 1) / 2) as u16).to_le_bytes()); // 10 kHz units, bit 7 below says so
@@ -2141,6 +2158,9 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
         p[APRS_RETRIES] = c.retries;
         p[APRS_SB] = c.sb_preset; // APRS-24.2
         p[APRS_SB + 1..APRS_PAYLOAD].copy_from_slice(&c.sb);
+        p[APRS_VOICE..APRS_VOICE + 4].copy_from_slice(&c.freq_hz.to_le_bytes());
+        p[APRS_VOICE + 4..APRS_VOICE + 6].copy_from_slice(&c.offset_10k.to_le_bytes());
+        p[APRS_VOICE + 6..APRS_RECORD].copy_from_slice(&c.tone_dhz.to_le_bytes());
         for i in 0..ferrite_app::words::QUICK {
             let t = match q {
                 Some((k, t)) if k as usize == i => t,
@@ -2703,7 +2723,7 @@ impl<N: Nor, D: Data> Data for FlashStore<N, D> {
         if i >= ferrite_app::words::QUICK || !self.ok() {
             return None;
         }
-        let c = settings::latest_of(&self.f, APRS_COPIES, APRS_PAYLOAD).ok()??;
+        let c = settings::latest_of(&self.f, APRS_COPIES, APRS_RECORD).ok()??;
         let mut b = [0u8; QUICK_LEN];
         self.f.read(c.at + 4 + (i * QUICK_LEN) as u32, &mut b).ok()?;
         (b[0] != 0xFF).then(|| Buf::from(&b[1..1 + (b[0] as usize).min(67)]))
@@ -2994,7 +3014,7 @@ mod tests {
         let mut custom = [0u8; ferrite_app::aprs::CUSTOM_LEN];
         custom[..7].copy_from_slice(b"WIDE2-2");
 
-        AprsCfg { f5k: 28_878, beacon: 3, power: 1, path: ferrite_app::aprs::PATH_CUSTOM, digi: 0x23, after_voice: true, custom, ssid: 9, fx25: 32, sound: 3, symbol: 4, txdelay: 45, tx_level: 2, comment, ambiguity: 3, mic_e: 5, telemetry: true, text_every: 2, reply: 0x21, reply_to: *b"VE7*\0\0\0\0\0", reply_text: reply_text(), retries: 1, freq_hz: 0, offset_10k: 0, tone_dhz: 0, sb_preset: 0, sb: [4,15,60,9,20,60,25] }
+        AprsCfg { f5k: 28_878, beacon: 3, power: 1, path: ferrite_app::aprs::PATH_CUSTOM, digi: 0x23, after_voice: true, custom, ssid: 9, fx25: 32, sound: 3, symbol: 4, txdelay: 45, tx_level: 2, comment, ambiguity: 3, mic_e: 5, telemetry: true, text_every: 2, reply: 0x21, reply_to: *b"VE7*\0\0\0\0\0", reply_text: reply_text(), retries: 1, freq_hz: 439_700_000, offset_10k: -60, tone_dhz: 885, sb_preset: 0, sb: [4,15,60,9,20,60,25] }
 
     }
 
@@ -3009,7 +3029,7 @@ mod tests {
         let s = Store::mount(SimFlash::new(), NoData);
         assert!(s.request(Op::AprsCfg(cfg)));
         assert!(block(s.run(Job::AprsSave)));
-        let c = settings::latest_of(&s.f, APRS_COPIES, APRS_PAYLOAD).unwrap().unwrap();
+        let c = settings::latest_of(&s.f, APRS_COPIES, APRS_RECORD).unwrap().unwrap();
         let mut p = vec![0u8; c.len as usize];
         s.f.raw_read(c.at, &mut p).unwrap();
         p
@@ -3029,7 +3049,7 @@ mod tests {
     fn an_older_aprs_record_reads_later_settings_as_defaults() {
         let full = full_cfg();
         let p = aprs_payload(full);
-        assert_eq!(p.len(), APRS_PAYLOAD);
+        assert_eq!(p.len(), APRS_RECORD);
         assert!(mounted_with(&p) == full, "a whole record reads back");
         let d = AprsCfg::DEFAULT;
         for len in [APRS_MORE, APRS_PATH, APRS_FX25, APRS_SOUND, APRS_SYMBOL, APRS_COMMENT, APRS_MIC_E, APRS_REPLY, APRS_RETRIES, APRS_F_HI, APRS_SB] {
@@ -3052,7 +3072,27 @@ mod tests {
             assert!((c.reply, c.reply_to, c.reply_text) == reply, "{len}: auto reply (APRS-57)");
             assert_eq!(c.retries, if len > APRS_RETRIES { full.retries } else { d.retries }, "{len}: message retries (APRS-13.6)");
             assert_eq!((c.sb_preset, c.sb), (d.sb_preset, d.sb), "{len}: smart beaconing (APRS-24.2): Walking");
+            assert_eq!((c.freq_hz, c.offset_10k, c.tone_dhz), (d.freq_hz, d.offset_10k, d.tone_dhz), "{len}: voice announcement");
         }
+    }
+
+    /// APRS-63: the voice frequency, offset and tone announced in the comment survive a power cycle; an older
+    /// record without them, or values that do not check, read as none.
+    #[test]
+    fn aprs_record_keeps_voice_announcement() {
+        let full = full_cfg();
+        let p = aprs_payload(full);
+        assert_eq!(p.len(), APRS_RECORD);
+        let c = mounted_with(&p);
+        assert_eq!((c.freq_hz, c.offset_10k, c.tone_dhz), (439_700_000, -60, 885));
+        let old = mounted_with(&p[..APRS_VOICE]);
+        assert_eq!((old.freq_hz, old.offset_10k, old.tone_dhz), (0, 0, 0));
+        let mut bad = p.clone();
+        bad[APRS_VOICE..APRS_VOICE + 4].copy_from_slice(&123u32.to_le_bytes());
+        bad[APRS_VOICE + 4..APRS_VOICE + 6].copy_from_slice(&7i16.to_le_bytes());
+        bad[APRS_VOICE + 6..APRS_RECORD].copy_from_slice(&999u16.to_le_bytes());
+        let b = mounted_with(&bad);
+        assert_eq!((b.freq_hz, b.offset_10k, b.tone_dhz), (0, 0, 0));
     }
 
     /// APRS-24.2: the preset and the Custom values are kept; Custom values that don't check (out of range, the slow

@@ -380,7 +380,21 @@ impl Radio {
         // 1200 波特 FFSK 由 DSP 任务按 DAC1 直接播（与寻呼/图片同一条路），播的时候把 TX 音频换成数据链的平直
         // 滤波：语音那套预加重会把 1800/1200 抬成两副样子，对端能量判决就歪了。
         let id = self.tx.mdc.1;
-        let was = radio_chip::tx_test_filters(&mut self.chip(n), ferrite_core::txfilters::Filters::Data);
+        // beta22：MDC 走完整的数据音频链（平直滤波、关 MIC AGC/ALC、数据 MIC_DATA、PRE_STOCK），与 APRS/尾音
+        // 完全一致；只换滤波而用语音键的 MIC 增益时，弱麦克风档位发出去频偏不够、强档位又过冲，对方解不出。
+        let was = if self.tx.am {
+            None
+        } else {
+            let mut c = self.chip(n);
+            let r2c = c.read(0x2C);
+            let w = radio_chip::tx_test_filters(&mut c, ferrite_core::txfilters::Filters::Data);
+            let r7d = c.read(bk4829::reg::MIC);
+            c.write(bk4829::reg::MIC, (r7d & !0x3F) | ferrite_core::vox::MIC_DATA as u16);
+            c.write(0x2C, (r2c & !0x3F) | ferrite_core::vox::PRE_STOCK as u16);
+            Some((w, r2c))
+        };
+        // beta22：先清掉可能残留的完成标志（自定义尾音/SSTV 的旧广播），否则这里立刻返回、不等 DAC 播完。
+        let _ = crate::tasks::dsp::MDC_DONE.try_take();
         crate::tasks::dsp::SSTV_TX.signal(ferrite_core::pocsagtx::Job::Mdc { op, id });
         let t0 = embassy_time::Instant::now();
         loop {
@@ -388,11 +402,16 @@ impl Radio {
                 break;
             }
             if t0.elapsed().as_millis() >= 400 {
-                break; // 一帧 173 ms；超时就不再等，宁可少一个 ID 也别卡住发射时序
+                break; // 一帧 213 ms（含补的前导）；超时就不再等，宁可少一个 ID 也别卡住发射时序
             }
             embassy_time::Timer::after_millis(5).await;
         }
-        radio_chip::tx_test_restore(&mut self.chip(n), &was);
+        if let Some((w, r2c)) = was {
+            let mut c = self.chip(n);
+            radio_chip::tx_test_restore(&mut c, &w);
+            let cur2c = c.read(0x2C);
+            c.write(0x2C, (cur2c & !0x3F) | (r2c & 0x3F));
+        }
         log(b"mdc ptt-id op ", op as u32);
     }
 

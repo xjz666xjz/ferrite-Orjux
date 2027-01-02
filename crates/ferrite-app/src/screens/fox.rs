@@ -30,7 +30,7 @@ const BAR_MIN: i32 = 6;
 const BAR_H: i32 = 12;
 const AWAKE_MS: u32 = 4000;
 const TOP: i32 = 142;
-const BASE: i32 = 286;
+const BASE: i32 = 272; // 底部读数在 276..296，给 300 起的状态提示条留出整行（原 286/292..312 压到提示条上）
 const GH: i32 = BASE - TOP;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -266,8 +266,8 @@ impl View for Fox {
         let s = LABELS[self.i()];
         let sw = 44;
         if app.dirty(4 + GW / GROUP, Mix::new().h(&t).h(&self.span).get()) {
-            w::field(lcd, 8, W - 16 - sw, 292, 312, 307, t.as_bytes(), &w::st(&UI_12, SUB, BG, Align::Left));
-            w::field(lcd, W - 8 - sw, sw, 292, 312, 307, s, &w::st(&UI_12B, TEXT, BG, Align::Right));
+            w::field(lcd, 8, W - 16 - sw, 276, 296, 291, t.as_bytes(), &w::st(&UI_12, SUB, BG, Align::Left));
+            w::field(lcd, W - 8 - sw, sw, 276, 296, 291, s, &w::st(&UI_12B, TEXT, BG, Align::Right));
         }
     }
     fn hints(self, _: &App) -> Hints {

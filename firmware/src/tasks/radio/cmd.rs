@@ -161,7 +161,11 @@ impl Radio {
             RadioCmd::Mdc { mode, id } => {
                 self.tx.mdc = (mode.min(3), id.max(1));
                 // beta18：MDC 一开就让 DSP 保持采集、软件解调器全程听（清单 0 8 8 8 的「上次听到」要能更新）
-                crate::tasks::dsp::MDC_ON.store(mode != 0, core::sync::atomic::Ordering::Relaxed);
+                // beta22：除了置标志，还必须唤醒 DSP 任务。DSP 空闲时等在 select4 上，只改原子量它不会醒来；
+                // 开机时 MDC 已经开着、或菜单刚打开时，采集一直没启动，于是完全收不到 PTT-ID。
+                let on = mode != 0;
+                crate::tasks::dsp::MDC_ON.store(on, core::sync::atomic::Ordering::Relaxed);
+                let _ = crate::chan::DSP.send(ferrite_core::msg::DspCmd::Mdc(on)).await;
             }
             #[cfg(not(feature = "tx"))]
             RadioCmd::MicGain(..) | RadioCmd::TxTimeout(_) | RadioCmd::Mdc { .. } => {}

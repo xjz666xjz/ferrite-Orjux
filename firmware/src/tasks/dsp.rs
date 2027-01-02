@@ -618,7 +618,7 @@ pub async fn task() {
                     slot.sstv_force(vis, sstv_found);
                 }
             }
-            Either4::First(cmd @ (DspCmd::Decoder(_) | DspCmd::Audio(_) | DspCmd::Meter(_) | DspCmd::Squelch(_) | DspCmd::Sstv(_) | DspCmd::Acars(_) | DspCmd::Ft8(_) | DspCmd::Cw(_))) => {
+            Either4::First(cmd @ (DspCmd::Decoder(_) | DspCmd::Audio(_) | DspCmd::Meter(_) | DspCmd::Squelch(_) | DspCmd::Sstv(_) | DspCmd::Acars(_) | DspCmd::Ft8(_) | DspCmd::Cw(_) | DspCmd::Mdc(_))) => {
                 match cmd {
                     DspCmd::Sstv(on) => sstv = on,
                     DspCmd::Acars(on) => acars = on,
@@ -651,6 +651,10 @@ pub async fn task() {
                         }
                         sq = open;
                     }
+                    DspCmd::Mdc(on) => {
+                        MDC_ON.store(on, Relaxed);
+                        MDC_RX.lock(|c| c.set(None)); // a new setting starts clean, no half-read frame from before
+                    }
                     _ => {}
                 }
                 // DEC-18: APRS first; DEC-25.4: CW only when APRS doesn't want the slot.
@@ -672,6 +676,7 @@ pub async fn task() {
                     clock::for_audio().await; // PWR-26.4: the speed first, never under a running capture
                     adc::init();
                     dec = decim(listen);
+                    MDC_RX.lock(|c| c.set(None));
                     audio::capture_start();
                     if running == DecoderKind::Afsk {
                         CAPTURES.fetch_add(1, Relaxed);
@@ -694,7 +699,8 @@ pub async fn task() {
                 // APRS-56.7: running with no samples: started again from scratch, and counted
                 audio::capture_stop();
                 adc::init();
-                audio::capture_start();
+                MDC_RX.lock(|c| c.set(None));
+                    audio::capture_start();
                 CAPTURE_RESTARTS.fetch_add(1, Relaxed);
             }
             Either4::Second(Some(half)) => {
@@ -709,7 +715,7 @@ pub async fn task() {
                 // PWR-26.9: the squelch shut and its tail done: AFSK's capture stops (the build's speed may go)
                 if tail != 0 {
                     tail -= 1;
-                    if tail == 0 && !sq && running == DecoderKind::Afsk && listen == 0 && !meter_on {
+                    if tail == 0 && !sq && running == DecoderKind::Afsk && listen == 0 && !meter_on && !MDC_ON.load(Relaxed) {
                         audio::capture_stop();
                         capturing = false;
                         continue;
@@ -719,6 +725,7 @@ pub async fn task() {
                     audio::capture_stop();
                     clock::for_audio().await;
                     dec = decim(listen);
+                    MDC_RX.lock(|c| c.set(None));
                     audio::capture_start();
                     continue;
                 }
@@ -809,6 +816,7 @@ pub async fn task() {
                 if capturing {
                     clock::for_audio().await;
                     dec = decim(listen);
+                    MDC_RX.lock(|c| c.set(None));
                     audio::capture_start();
                 }
             }
@@ -837,11 +845,18 @@ pub async fn task() {
                     clock::for_audio().await;
                     adc::init();
                     dec = decim(listen);
+                    MDC_RX.lock(|c| c.set(None));
                     audio::capture_start();
                 }
-                SSTV_DONE.signal(whole);
-                MDC_DONE.signal(whole);
-                TAIL_DONE.signal(whole);
+                // Orjux beta22: only the job's own completion flag. Signalling all three left a stale MDC_DONE
+                // after every custom tail or SSTV picture, so the next MDC PTT-ID did not wait for its playback:
+                // it restored the voice filters at once and the following calls never waited at all.
+                match job {
+                    ferrite_core::pocsagtx::Job::Picture(_) => SSTV_DONE.signal(whole),
+                    ferrite_core::pocsagtx::Job::Mdc { .. } => MDC_DONE.signal(whole),
+                    ferrite_core::pocsagtx::Job::Tail => TAIL_DONE.signal(whole),
+                    ferrite_core::pocsagtx::Job::Page { .. } => {}
+                }
                 crate::chan::TERM_WAKE.signal(());
             }
             Either4::Third(Either::First(frame)) => {
@@ -861,6 +876,7 @@ pub async fn task() {
                         adc::init();
                     }
                     dec = decim(listen);
+                    MDC_RX.lock(|c| c.set(None));
                     audio::capture_start();
                 }
                 capturing = want;

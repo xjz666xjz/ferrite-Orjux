@@ -489,6 +489,9 @@ pub enum DspCmd {
     /// FT8 in the shared slot. `None` leaves it. A new `seq` forces [`crate::decoders::DecoderPool::set_ft8`]
     /// to reset the receiver in place.
     Ft8(Option<Ft8DspCfg>),
+    /// Orjux beta22: MDC1200 decoding on or off (the PTT-ID setting); wakes the DSP so the shared capture starts
+    /// or stops at once, without waiting for another decoder command.
+    Mdc(bool),
 }
 
 /// [`DspCmd::Cw`]: no slot to decode.
