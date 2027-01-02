@@ -653,7 +653,7 @@ pub async fn task() {
                     }
                     DspCmd::Mdc(on) => {
                         MDC_ON.store(on, Relaxed);
-                        mdc_reset(); // a new setting starts clean, no half-read frame from before
+                        MDC_RX.lock(|c| c.set(None)); // a new setting starts clean, no half-read frame from before
                     }
                     _ => {}
                 }
@@ -676,7 +676,6 @@ pub async fn task() {
                     clock::for_audio().await; // PWR-26.4: the speed first, never under a running capture
                     adc::init();
                     dec = decim(listen);
-                    mdc_reset();
                     audio::capture_start();
                     if running == DecoderKind::Afsk {
                         CAPTURES.fetch_add(1, Relaxed);
@@ -699,7 +698,6 @@ pub async fn task() {
                 // APRS-56.7: running with no samples: started again from scratch, and counted
                 audio::capture_stop();
                 adc::init();
-                mdc_reset();
                 audio::capture_start();
                 CAPTURE_RESTARTS.fetch_add(1, Relaxed);
             }
@@ -725,7 +723,6 @@ pub async fn task() {
                     audio::capture_stop();
                     clock::for_audio().await;
                     dec = decim(listen);
-                    mdc_reset();
                     audio::capture_start();
                     continue;
                 }
@@ -816,7 +813,6 @@ pub async fn task() {
                 if capturing {
                     clock::for_audio().await;
                     dec = decim(listen);
-                    mdc_reset();
                     audio::capture_start();
                 }
             }
@@ -845,7 +841,6 @@ pub async fn task() {
                     clock::for_audio().await;
                     adc::init();
                     dec = decim(listen);
-                    mdc_reset();
                     audio::capture_start();
                 }
                 // Orjux beta22: only the job's own completion flag. Signalling all three left a stale MDC_DONE
@@ -876,7 +871,6 @@ pub async fn task() {
                         adc::init();
                     }
                     dec = decim(listen);
-                    mdc_reset();
                     audio::capture_start();
                 }
                 capturing = want;
@@ -1021,12 +1015,6 @@ async fn play_tail() {
         }
     }
     audio::play_stop();
-}
-
-/// Orjux beta22: drop a half-read MDC frame (before every new capture, and on the command that switches it).
-#[inline(always)]
-fn mdc_reset() {
-    MDC_RX.lock(|c| c.set(None));
 }
 
 /// 一块判别器音频喂给 MDC 解调器；解出一帧就交给 UI 任务（`MDC` 通道，`decode.rs` 每轮取）。
