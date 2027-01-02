@@ -298,7 +298,7 @@ fn cal_state(c: &Ctx<'_, ()>, b: &mut Buf<40>) -> u16 {
         fixed(b, "静置学习中", AMBER)
     } else if c.dev.charging {
         fixed(b, "充电中，等待满电", AMBER)
-    } else if c.dev.battery_mv >= 7_400 {
+    } else if c.dev.battery_mv >= ferrite_core::battery::CAL_MANUAL_MV as u16 {
         fixed(b, "可按 OK 设为满电", AMBER)
     } else {
         fixed(b, "等待充电", TEXT)
@@ -561,7 +561,7 @@ impl View for Info {
             // PWR-22.4（Orjux）：OK 把当前电压设为满电点；# 恢复出厂曲线，下一轮充满电重新学习。
             (Page::BatteryCal, Key::Menu) => {
                 let mv = app.batt_mv;
-                if mv < 7_400 {
+                if mv < ferrite_core::battery::CAL_MANUAL_MV as u16 {
                     app.show_toast("电池校准".as_bytes(), "电量太低，先充满".as_bytes(), false);
                 } else {
                     let full = ((mv as u32 * 160 / 482) >> 4) as u8;

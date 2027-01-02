@@ -33,8 +33,13 @@ pub const RISE_MS: u32 = 60_000;
 /// [`RISE_MS`] then held it there for a minute (black, Oct 28, 2026: red at power-up at 51 %).
 pub const SETTLE_MS: u32 = 15_000;
 /// PWR-22.4 (Orjux): the charger's CV phase has to reach this reading before the pack counts as charged; a pack
-/// unplugged after a short top-up isn't full and must not teach the gauge a low "full" point.
-pub const CAL_CHARGED_MV: u32 = 8_300;
+/// unplugged after a short top-up isn't full and must not teach the gauge a low "full" point. Orjux beta19: 8.15 V,
+/// not 8.30: a 2S pack whose charger stops at about 8.2 V (the owner's) never reached 8.30, so the automatic
+/// learning never armed on it and only the manual OK ever set a full point.
+pub const CAL_CHARGED_MV: u32 = 8_150;
+/// Orjux beta19: the lowest reading "OK sets this as the full point" takes. 7.40 V was only about 45 % on a 2S
+/// curve, so a press on a half-flat pack set a full point that dragged the whole top of the curve down.
+pub const CAL_MANUAL_MV: u32 = 7_900;
 /// PWR-22.4: after the charger comes off, the resting pack has to sit within one ADC step for this long before its
 /// voltage is learned as 100 %. Five minutes covers the surface charge settling without asking the owner to wait
 /// through a whole charge cycle twice.
@@ -265,12 +270,15 @@ impl Battery {
         let mut calibrating = false;
         // The charger is off, the pack is high enough to be full, and it has stopped moving: after five minutes
         // this is the resting full point. Only one such lesson per saved point (or until the owner clears it).
+        // Orjux beta19: the fall below the charger's peak is one step (48.2 mV), not two: a pack whose charger stops
+        // at 8.2 V comes to rest only about 60 mV lower, so the two-step guard (96 mV) never let it learn. A charger
+        // still connected at its CV plateau doesn't fall at all, so it is still never learned.
         if !keyed
             && !self.cal_done
             && self.cal_charged
             && !self.charging
             && raw >= (CAL_MIN_MV * 160 / 482) as u16
-            && self.cal_peak.is_some_and(|p| p.saturating_sub(raw) >= 2 * 16)
+            && self.cal_peak.is_some_and(|p| p.saturating_sub(raw) >= 16)
         {
             match self.cal_last {
                 Some(last) if last.abs_diff(raw) <= 16 => {
@@ -509,6 +517,41 @@ mod tests {
         // 下一次调用带着保存值：8.10 V 仍是 100 %，且不再重复学习。
         let after = b.update_cal(&g, raw_mv(8100), t + 2000, false, Some(168)).unwrap();
         assert_eq!((after.learned_full, after.pct), (None, 100));
+    }
+
+    /// Orjux beta19：充电只到 8.20 V 的电池组（老板的实际机器）也能自动学习——8.15 V 就能起学，拔电后只回落
+    /// 60 mV 也算“离开充电器”。
+    #[test]
+    fn a_pack_that_tops_at_8_2_learns() {
+        let g = Gauge::defaults();
+        let mut b = Battery::default();
+        let mut t = 0u32;
+        let _ = b.update_cal(&g, raw_mv(8000), t, false, None);
+        for _ in 0..45 {
+            t += 2000;
+            b.update_cal(&g, raw_mv(8200), t, false, None);
+        }
+        assert!(b.update_cal(&g, raw_mv(8200), t, false, None).unwrap().charging, "charger seen");
+        t += 2000;
+        let mut learned = None;
+        for _ in 0..250 {
+            t += 2000;
+            let s = b.update_cal(&g, raw_mv(8140), t, false, None).unwrap();
+            if let Some(f) = s.learned_full {
+                learned = Some(f);
+                break;
+            }
+        }
+        assert_eq!(learned, Some(168), "8.14 V at rest is the learned full point");
+        // 还插着电、CV 平台只回落 30 mV 时不学（没有离开充电器）。
+        let mut c = Battery::default();
+        let mut t = 0u32;
+        let _ = c.update_cal(&g, raw_mv(8100), t, false, None);
+        for _ in 0..400 {
+            t += 2000;
+            let s = c.update_cal(&g, raw_mv(8200), t, false, None).unwrap();
+            assert_eq!(s.learned_full, None, "on the charger at {t}");
+        }
     }
 
     /// Orjux beta31：百分比一次只走 1 个点，曲线再陡也不会从 82 跳到 94 再跳回来。
